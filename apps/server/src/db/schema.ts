@@ -5,6 +5,7 @@ import {
   INVESTMENT_ACTIONS,
   LOG_LEVELS,
   LOG_SOURCES,
+  PRICE_SOURCES,
   SECURITY_TYPES,
   type Preferences,
 } from "@fd/shared";
@@ -388,6 +389,8 @@ export const securities = sqliteTable(
     currency: text("currency").notNull().default("USD"),
     /** Fetch daily prices from the price provider. */
     autoPrice: flag("auto_price"),
+    /** When the price provider last answered for this security (ISO timestamp), even with nothing new. */
+    pricesCheckedAt: text("prices_checked_at"),
     importBatchId: integer("import_batch_id").references(() => importBatches.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
@@ -463,7 +466,7 @@ export const prices = sqliteTable(
       .references(() => securities.id, { onDelete: "cascade" }),
     date: text("date").notNull(),
     close: integer("close").notNull(),
-    source: text("source", { enum: ["yahoo", "gnucash", "manual"] }).notNull(),
+    source: text("source", { enum: PRICE_SOURCES }).notNull(),
   },
   (t) => [uniqueIndex("prices_security_date_unique").on(t.securityId, t.date)],
 );

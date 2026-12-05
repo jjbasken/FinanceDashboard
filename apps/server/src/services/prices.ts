@@ -161,10 +161,15 @@ export async function refreshPrices(
 
   const result: PriceRefreshResult = { updated: 0, errors: [] };
   const floor = addDays(today, -3653);
+  const checked = (id: number) =>
+    db.update(securities).set({ pricesCheckedAt: new Date().toISOString() }).where(eq(securities.id, id)).run();
   for (const s of list) {
     let from = s.lastPrice ? addDays(s.lastPrice, 1) : (s.firstTxn ?? addDays(today, -30));
     if (from < floor) from = floor;
-    if (from > today) continue;
+    if (from > today) {
+      checked(s.id);
+      continue;
+    }
     try {
       const quotes = await provider.history(s.symbol, from, today);
       for (const q of quotes) {
@@ -176,6 +181,7 @@ export async function refreshPrices(
           .all();
         result.updated += inserted.length;
       }
+      checked(s.id);
     } catch (err) {
       let message = err instanceof Error ? err.message : String(err);
       if (err instanceof UnknownSymbolError && !s.everFetched) {

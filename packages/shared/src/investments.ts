@@ -185,6 +185,25 @@ export interface Security {
   autoPrice: boolean;
   latestPrice: number | null;
   latestPriceDate: string | null;
+  /** When automatic prices were last fetched for it (ISO timestamp), or null if never. */
+  pricesCheckedAt: string | null;
+}
+
+/** Where a stored price came from. */
+export const PRICE_SOURCES = ["yahoo", "gnucash", "manual"] as const;
+export type PriceSource = (typeof PRICE_SOURCES)[number];
+export const PRICE_SOURCE_LABELS: Record<PriceSource, string> = {
+  yahoo: "Yahoo Finance",
+  gnucash: "GnuCash import",
+  manual: "Entered by hand",
+};
+
+/** One day's closing price for a security. */
+export interface PricePoint {
+  date: string;
+  /** Micro-dollars. */
+  close: number;
+  source: PriceSource;
 }
 
 export interface SecurityLookup {

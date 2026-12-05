@@ -8,6 +8,7 @@ import {
   type CreateSecurityInput,
   type InvestmentTxn,
   type InvestmentTxnInput,
+  type PricePoint,
   type Security,
   type UpdateSecurityInput,
   type VestingTranche,
@@ -59,6 +60,7 @@ export function listSecurities(db: DbOrTx, householdId: number): Security[] {
       type: securities.type,
       currency: securities.currency,
       autoPrice: securities.autoPrice,
+      pricesCheckedAt: securities.pricesCheckedAt,
     })
     .from(securities)
     .where(eq(securities.householdId, householdId))
@@ -95,6 +97,17 @@ export function deleteSecurity(db: DbOrTx, householdId: number, id: number) {
   const [used] = db.select({ n: count() }).from(investmentTxns).where(eq(investmentTxns.securityId, id)).all();
   if (used?.n) throw new HTTPException(409, { message: "Delete this security's transactions first" });
   db.delete(securities).where(eq(securities.id, id)).run();
+}
+
+/** Every stored price for a security, oldest first. */
+export function listPrices(db: DbOrTx, householdId: number, securityId: number): PricePoint[] {
+  getSecurity(db, householdId, securityId);
+  return db
+    .select({ date: prices.date, close: prices.close, source: prices.source })
+    .from(prices)
+    .where(eq(prices.securityId, securityId))
+    .orderBy(asc(prices.date))
+    .all();
 }
 
 export function setManualPrice(db: DbOrTx, householdId: number, securityId: number, date: string, close: number) {

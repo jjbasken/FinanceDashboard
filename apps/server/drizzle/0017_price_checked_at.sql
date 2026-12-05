@@ -1,0 +1,1 @@
+ALTER TABLE `securities` ADD `prices_checked_at` text;
