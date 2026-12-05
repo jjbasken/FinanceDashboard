@@ -220,6 +220,35 @@ describe("prices", () => {
     expect(prices.calls[1]).toMatchObject({ symbol: "VTI", from: "2026-02-03" });
   });
 
+  test("price history lists every stored price with its source, oldest first", async () => {
+    const { c, vti, txn } = await setUp(quotes);
+    await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
+    await c.post("/api/investments/prices/refresh");
+    await c.post(`/api/investments/securities/${vti.id}/prices`, { date: "2026-01-06", price: $(205) });
+
+    expect((await c.get(`/api/investments/securities/${vti.id}/prices`)).json).toEqual([
+      { date: "2026-01-05", close: $(201), source: "yahoo" },
+      { date: "2026-01-06", close: $(205), source: "manual" },
+      { date: "2026-02-02", close: $(210), source: "yahoo" },
+    ]);
+    expect((await c.get("/api/investments/securities/999/prices")).status).toBe(404);
+  });
+
+  test("records when each security's prices were last checked", async () => {
+    const { c, txn } = await setUp(quotes);
+    await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
+    const list = async () => (await c.get("/api/investments/securities")).json as Security[];
+    expect((await list())[0]!.pricesCheckedAt).toBeNull();
+
+    await c.post("/api/investments/securities", { symbol: "ZZZZ", name: "Unknown", type: "stock" });
+    const before = new Date().toISOString();
+    await c.post("/api/investments/prices/refresh");
+    const after = await list();
+    expect(after.find((s) => s.symbol === "VTI")!.pricesCheckedAt! >= before).toBe(true);
+    // A failed fetch isn't a check.
+    expect(after.find((s) => s.symbol === "ZZZZ")!.pricesCheckedAt).toBeNull();
+  });
+
   test("securities you've sold out of stop getting price updates", async () => {
     const { c, txn, prices } = await setUp(quotes);
     await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
@@ -625,5 +654,6 @@ test("another household can't see or touch our investments", async () => {
   expect(
     (await intruder.post(`/api/investments/securities/${vti.id}/prices`, { date: "2026-01-01", price: 1 })).status,
   ).toBe(404);
+  expect((await intruder.get(`/api/investments/securities/${vti.id}/prices`)).status).toBe(404);
   expect((await intruder.patch(`/api/investments/securities/${vti.id}`, { name: "x" })).status).toBe(404);
 });

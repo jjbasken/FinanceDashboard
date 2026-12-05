@@ -18,7 +18,7 @@ import {
 } from "../components/HoldingsTables";
 import { AllocationBar, NEUTRAL, NEUTRAL_LIGHT, ValueChart, type Slice } from "../components/InvestmentCharts";
 import { InvestmentTxnDialog, SecurityDialog } from "../components/InvestmentDialogs";
-import { formatDate, useAccounts, useHoldings, useInvestmentTxns, useSecurities, useValueHistory } from "../ledger";
+import { formatDate, formatTimestamp, useAccounts, useHoldings, useInvestmentTxns, useSecurities, useValueHistory } from "../ledger";
 
 const RANGES = [
   ["3m", "3M"],
@@ -62,6 +62,11 @@ export function InvestmentsPage() {
   });
 
   const colorOf = useSecurityColors(securities.data);
+  // The most recent time any automatically priced security was fetched.
+  const lastChecked = (securities.data ?? [])
+    .filter((s) => s.autoPrice)
+    .map((s) => s.pricesCheckedAt)
+    .reduce<string | null>((a, b) => (b && (!a || b > a) ? b : a), null);
 
   const summary = holdings.data;
   const slices = useMemo<Slice[]>(() => {
@@ -99,6 +104,7 @@ export function InvestmentsPage() {
       <header className="page-header budget-header">
         <h1>Investments</h1>
         <div className="row-actions">
+          {lastChecked && <span className="muted small">Prices checked {formatTimestamp(lastChecked)}</span>}
           <button className="btn" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
             {refresh.isPending ? "Refreshing…" : "Refresh prices"}
           </button>

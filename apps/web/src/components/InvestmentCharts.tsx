@@ -1,4 +1,11 @@
-import { formatCents, getDisplayCurrency, type ValuePoint } from "@fd/shared";
+import {
+  PRICE_SOURCE_LABELS,
+  formatCents,
+  formatPrice,
+  getDisplayCurrency,
+  type PricePoint,
+  type ValuePoint,
+} from "@fd/shared";
 import { useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatDate } from "../ledger";
@@ -104,6 +111,76 @@ export function ValueChart(props: { points: ValuePoint[]; fineDates: boolean }) 
               stroke={NEUTRAL}
               strokeWidth={2}
               strokeDasharray="4 4"
+              dot={false}
+              activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--surface)" }}
+              isAnimationActive={false}
+            />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+    </figure>
+  );
+}
+
+function PriceTooltip(props: { active?: boolean; payload?: { payload: PricePoint }[] }) {
+  const p = props.payload?.[0]?.payload;
+  if (!props.active || !p) return null;
+  return (
+    <div className="viz-tooltip">
+      <div className="viz-tooltip-title">{formatDate(p.date)}</div>
+      <div className="viz-tooltip-row">
+        <span className="swatch" style={{ background: SERIES[0] }} />
+        <span>Close</span>
+        <strong>{formatPrice(p.close)}</strong>
+      </div>
+      <div className="muted small">{PRICE_SOURCE_LABELS[p.source]}</div>
+    </div>
+  );
+}
+
+/** Price axis labels: cents from $1 up, three significant digits below, e.g. "$151.50" or "$0.00421". */
+const priceAxis = (v: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: getDisplayCurrency(),
+    ...(Math.abs(v) >= 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: 3 }),
+  }).format(v);
+
+/** One security's daily closing price. */
+export function PriceChart(props: { points: PricePoint[]; fineDates: boolean }) {
+  const data = props.points.map((p) => ({ ...p, closeD: p.close / 1_000_000 }));
+  return (
+    <figure className="viz">
+      <div className="viz-plot">
+        <ResponsiveContainer width="100%" height={200}>
+          <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke="var(--viz-grid)" strokeWidth={1} />
+            <XAxis
+              dataKey="date"
+              tickFormatter={(d: string) => axisDate(d, props.fineDates)}
+              stroke="var(--viz-axis)"
+              tick={{ fill: "var(--viz-muted)", fontSize: 12 }}
+              tickLine={false}
+              minTickGap={40}
+            />
+            <YAxis
+              tickFormatter={priceAxis}
+              tick={{ fill: "var(--viz-muted)", fontSize: 12 }}
+              axisLine={false}
+              tickLine={false}
+              width={64}
+              domain={["auto", "auto"]}
+            />
+            <Tooltip
+              content={<PriceTooltip />}
+              cursor={{ stroke: "var(--viz-axis)", strokeWidth: 1 }}
+              isAnimationActive={false}
+            />
+            <Line
+              type="linear"
+              dataKey="closeD"
+              stroke={SERIES[0]}
+              strokeWidth={2}
               dot={false}
               activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--surface)" }}
               isAnimationActive={false}

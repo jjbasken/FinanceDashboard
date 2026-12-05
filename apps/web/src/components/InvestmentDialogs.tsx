@@ -2,6 +2,7 @@ import { askConfirm } from "./Feedback";
 import {
   INVESTMENT_ACTIONS,
   INVESTMENT_ACTION_LABELS,
+  PRICE_SOURCE_LABELS,
   SECURITY_TYPES,
   SECURITY_TYPE_LABELS,
   VESTING_ACTIONS,
@@ -9,6 +10,7 @@ import {
   centsToInput,
   evenVestingSchedule,
   formatCents,
+  formatPrice,
   evaluateCents,
   parsePrice,
   parseShares,
@@ -24,11 +26,12 @@ import {
   type VestingTranche,
 } from "@fd/shared";
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../api";
-import { formatDate, today, useLedgerMutation } from "../ledger";
+import { formatDate, formatTimestamp, today, useLedgerMutation, usePriceHistory } from "../ledger";
 import { AmountInput } from "./AmountInput";
 import { Dialog } from "./Dialog";
+import { PriceChart } from "./InvestmentCharts";
 
 const NEEDS_SHARES: InvestmentAction[] = ["buy", "sell", "reinvest", "transfer_in", "transfer_out"];
 const NEEDS_PRICE: InvestmentAction[] = ["buy", "sell", "reinvest"];
@@ -481,6 +484,7 @@ export function SecurityDialog(props: { security?: Security; onClose: (created?:
   return (
     <Dialog
       title={s ? `Edit ${s.symbol}` : "Add a security"}
+      wide={!!s}
       submitLabel={s ? "Save" : "Add security"}
       onClose={() => props.onClose()}
       onSubmit={() => {
@@ -534,6 +538,7 @@ export function SecurityDialog(props: { security?: Security; onClose: (created?:
           Fetch prices automatically <small className="muted">(daily, from Yahoo Finance)</small>
         </span>
       </label>
+      {s && <PriceHistory security={s} autoPrice={autoPrice} />}
       {s && (
         <div className="manual-price">
           <strong>Enter a price</strong>
@@ -581,5 +586,84 @@ export function SecurityDialog(props: { security?: Security; onClose: (created?:
         </button>
       )}
     </Dialog>
+  );
+}
+
+const PRICE_RANGES = [
+  ["3m", "3M", 3],
+  ["1y", "1Y", 12],
+  ["5y", "5Y", 60],
+  ["all", "All", null],
+] as const;
+const RECENT_PRICES = 5;
+
+/** A security's stored daily closes: when they were last fetched, a chart, and the latest few with their source. */
+function PriceHistory(props: { security: Security; autoPrice: boolean }) {
+  const s = props.security;
+  const history = usePriceHistory(s.id);
+  const [range, setRange] = useState<(typeof PRICE_RANGES)[number][0]>("1y");
+  const points = useMemo(() => {
+    const all = history.data ?? [];
+    const months = PRICE_RANGES.find(([key]) => key === range)![2];
+    if (months === null) return all;
+    const from = addMonthsToDate(today(), -months);
+    return all.filter((p) => p.date >= from);
+  }, [history.data, range]);
+  const recent = (history.data ?? []).slice(-RECENT_PRICES).reverse();
+
+  return (
+    <div className="price-history">
+      <div className="card-head">
+        <strong>Price history</strong>
+        <div className="segmented" role="group" aria-label="Time range">
+          {PRICE_RANGES.map(([key, label]) => (
+            <button
+              type="button"
+              key={key}
+              className={range === key ? "active" : undefined}
+              onClick={() => setRange(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <small className="muted">
+        {props.autoPrice
+          ? s.pricesCheckedAt
+            ? `Prices last checked with Yahoo Finance ${formatTimestamp(s.pricesCheckedAt)}.`
+            : "Not checked with Yahoo Finance yet."
+          : "Prices are entered by hand."}
+      </small>
+      {history.error ? (
+        <p className="error-text">{history.error.message}</p>
+      ) : !history.data ? (
+        <p className="muted">Loading…</p>
+      ) : points.length > 1 ? (
+        <PriceChart points={points} fineDates={range === "3m" || range === "1y"} />
+      ) : (
+        <p className="muted">{history.data.length ? "Not enough prices in this range to chart." : "No prices yet."}</p>
+      )}
+      {recent.length > 0 && (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th className="amount">Close</th>
+              <th>Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recent.map((p) => (
+              <tr key={p.date}>
+                <td>{formatDate(p.date)}</td>
+                <td className="amount">{formatPrice(p.close)}</td>
+                <td className="muted">{PRICE_SOURCE_LABELS[p.source]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

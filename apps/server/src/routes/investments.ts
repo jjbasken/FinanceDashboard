@@ -10,6 +10,7 @@ import {
   deleteInvestmentTxn,
   deleteSecurity,
   listInvestmentTxns,
+  listPrices,
   listSecurities,
   setManualPrice,
   updateInvestmentTxn,
@@ -68,6 +69,8 @@ export const investmentRoutes = new Hono<AppEnv>()
     deleteSecurity(c.var.db, actorOf(c).householdId, idParam(c));
     return c.json({ ok: true });
   })
+
+  .get("/securities/:id/prices", (c) => c.json(listPrices(c.var.db, actorOf(c).householdId, idParam(c))))
 
   .post("/securities/:id/prices", async (c) => {
     const id = idParam(c);

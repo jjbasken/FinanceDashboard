@@ -15,10 +15,7 @@ import {
 } from "@fd/shared";
 import { Fragment, useState } from "react";
 import { useAuthStatus } from "../auth";
-import { today, useAppLogs, useAuditLog, useAuditSummary, useMembers } from "../ledger";
-
-const when = (at: string) =>
-  new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+import { formatTimestamp as when, today, useAppLogs, useAuditLog, useAuditSummary, useMembers } from "../ledger";
 
 /** A stored value, readably: money as money, nothing as a dash. */
 function formatValue(key: string, value: unknown): string {

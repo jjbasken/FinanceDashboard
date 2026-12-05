@@ -15,6 +15,7 @@ import type {
   HouseholdMember,
   InvestmentTxn,
   Payee,
+  PricePoint,
   ScheduledBill,
   Security,
   Transaction,
@@ -125,6 +126,13 @@ export const useReview = (month: string) => useQuery({ queryKey: ["budget", mont
 export const useSecurities = () =>
   useQuery({ queryKey: ["investments", "securities"], queryFn: () => api.get<Security[]>("/investments/securities") });
 
+export const usePriceHistory = (securityId: number | undefined) =>
+  useQuery({
+    queryKey: ["investments", "prices", securityId],
+    queryFn: () => api.get<PricePoint[]>(`/investments/securities/${securityId}/prices`),
+    enabled: securityId !== undefined,
+  });
+
 export const useHoldings = () =>
   useQuery({ queryKey: ["investments", "holdings"], queryFn: () => api.get<HoldingsSummary>("/investments/holdings") });
 
@@ -153,6 +161,10 @@ export function formatDate(date: string) {
   const [y, m, d] = date.split("-");
   return `${m}/${d}/${y}`;
 }
+
+/** An ISO timestamp in the browser's time zone, like "Dec 4, 2026, 2:15 PM". */
+export const formatTimestamp = (at: string) =>
+  new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** The current month as YYYY-MM. */
 export const thisMonth = () => today().slice(0, 7);
