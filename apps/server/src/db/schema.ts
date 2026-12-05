@@ -389,7 +389,7 @@ export const securities = sqliteTable(
     currency: text("currency").notNull().default("USD"),
     /** Fetch daily prices from the price provider. */
     autoPrice: flag("auto_price"),
-    /** When the price provider last answered for this security (ISO timestamp), even with nothing new. */
+    /** When a price refresh last succeeded for it (ISO timestamp): new prices fetched, or already up to date. */
     pricesCheckedAt: text("prices_checked_at"),
     importBatchId: integer("import_batch_id").references(() => importBatches.id, { onDelete: "set null" }),
     createdAt: createdAt(),

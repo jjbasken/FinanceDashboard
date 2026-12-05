@@ -64,6 +64,7 @@ export function InvestmentsPage() {
   const colorOf = useSecurityColors(securities.data);
   // The most recent time any automatically priced security was fetched.
   const lastChecked = (securities.data ?? [])
+    .filter((s) => s.autoPrice)
     .map((s) => s.pricesCheckedAt)
     .reduce<string | null>((a, b) => (b && (!a || b > a) ? b : a), null);
 

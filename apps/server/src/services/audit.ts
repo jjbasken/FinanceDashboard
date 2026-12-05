@@ -53,6 +53,7 @@ const NOISE = new Set([
   "importBatchId",
   "importedId",
   "gnucashGuid",
+  "pricesCheckedAt",
   "passwordHash",
 ]);
 

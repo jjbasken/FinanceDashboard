@@ -538,7 +538,7 @@ export function SecurityDialog(props: { security?: Security; onClose: (created?:
           Fetch prices automatically <small className="muted">(daily, from Yahoo Finance)</small>
         </span>
       </label>
-      {s && <PriceHistory security={s} />}
+      {s && <PriceHistory security={s} autoPrice={autoPrice} />}
       {s && (
         <div className="manual-price">
           <strong>Enter a price</strong>
@@ -598,15 +598,15 @@ const PRICE_RANGES = [
 const RECENT_PRICES = 5;
 
 /** A security's stored daily closes: when they were last fetched, a chart, and the latest few with their source. */
-function PriceHistory(props: { security: Security }) {
+function PriceHistory(props: { security: Security; autoPrice: boolean }) {
   const s = props.security;
   const history = usePriceHistory(s.id);
   const [range, setRange] = useState<(typeof PRICE_RANGES)[number][0]>("1y");
   const points = useMemo(() => {
     const all = history.data ?? [];
     const months = PRICE_RANGES.find(([key]) => key === range)![2];
-    if (months === null || !all.length) return all;
-    const from = addMonthsToDate(all[all.length - 1]!.date, -months);
+    if (months === null) return all;
+    const from = addMonthsToDate(today(), -months);
     return all.filter((p) => p.date >= from);
   }, [history.data, range]);
   const recent = (history.data ?? []).slice(-RECENT_PRICES).reverse();
@@ -629,10 +629,10 @@ function PriceHistory(props: { security: Security }) {
         </div>
       </div>
       <small className="muted">
-        {s.autoPrice
+        {props.autoPrice
           ? s.pricesCheckedAt
-            ? `Last fetched from Yahoo Finance ${formatTimestamp(s.pricesCheckedAt)}.`
-            : "Not fetched from Yahoo Finance yet."
+            ? `Prices last checked with Yahoo Finance ${formatTimestamp(s.pricesCheckedAt)}.`
+            : "Not checked with Yahoo Finance yet."
           : "Prices are entered by hand."}
       </small>
       {history.error ? (

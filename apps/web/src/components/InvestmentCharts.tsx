@@ -138,6 +138,14 @@ function PriceTooltip(props: { active?: boolean; payload?: { payload: PricePoint
   );
 }
 
+/** Price axis labels: cents from $1 up, three significant digits below, e.g. "$151.50" or "$0.00421". */
+const priceAxis = (v: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: getDisplayCurrency(),
+    ...(Math.abs(v) >= 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: 3 }),
+  }).format(v);
+
 /** One security's daily closing price. */
 export function PriceChart(props: { points: PricePoint[]; fineDates: boolean }) {
   const data = props.points.map((p) => ({ ...p, closeD: p.close / 1_000_000 }));
@@ -156,7 +164,7 @@ export function PriceChart(props: { points: PricePoint[]; fineDates: boolean }) 
               minTickGap={40}
             />
             <YAxis
-              tickFormatter={(v: number) => compact.format(v)}
+              tickFormatter={priceAxis}
               tick={{ fill: "var(--viz-muted)", fontSize: 12 }}
               axisLine={false}
               tickLine={false}

@@ -185,7 +185,7 @@ export interface Security {
   autoPrice: boolean;
   latestPrice: number | null;
   latestPriceDate: string | null;
-  /** When automatic prices were last fetched for it (ISO timestamp), or null if never. */
+  /** When a price refresh last succeeded for it (ISO timestamp), or null if never. */
   pricesCheckedAt: string | null;
 }
 
