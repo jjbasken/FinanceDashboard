@@ -4,7 +4,9 @@ import { rationalToCents } from "@fd/shared";
 import {
   BookError,
   gnucashDate,
+  inexactMicros,
   rationalToMicros,
+  settleShareRounding,
   type GncAccount,
   type GncBook,
   type GncPrice,
@@ -227,6 +229,7 @@ export function readGnucashXml(bytes: Uint8Array): GncBook {
         value: rationalToCents(vn, vd),
         quantity: rationalToCents(qn, qd),
         shares: rationalToMicros(qn, qd),
+        exactShares: inexactMicros(qn, qd),
       });
     }
     if (outside || splits.length === 0) continue;
@@ -259,5 +262,5 @@ export function readGnucashXml(bytes: Uint8Array): GncBook {
     prices.push({ commodity, currency: cur, date: postedDate(ts, ""), value: rationalToMicros(vn, vd) });
   }
 
-  return { currency, accounts, transactions, prices };
+  return settleShareRounding({ currency, accounts, transactions, prices });
 }

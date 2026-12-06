@@ -31,6 +31,17 @@ export interface GncSplit {
   quantity: number;
   /** In the account's commodity, millionths (micro-shares for stock accounts). */
   shares: number;
+  /**
+   * The exact quantity, set by a reader only when `shares` had to be rounded.
+   * settleShareRounding uses it and then removes it.
+   */
+  exactShares?: Rational;
+}
+
+/** An exact fraction, num/den with den > 0. */
+export interface Rational {
+  num: bigint;
+  den: bigint;
 }
 
 export interface GncPrice {
@@ -68,6 +79,59 @@ export function rationalToMicros(num: number, denom: number): number {
   const ad = d < 0n ? -d : d;
   const q = (an * 2n + ad) / (2n * ad);
   return Number(neg ? -q : q);
+}
+
+/** num/denom as an exact Rational when it isn't a whole number of millionths, else undefined. */
+export function inexactMicros(num: number, denom: number): Rational | undefined {
+  if (!denom) return undefined;
+  let n = BigInt(Math.round(num));
+  let d = BigInt(Math.round(denom));
+  if (d < 0n) [n, d] = [-n, -d];
+  return (n * 1_000_000n) % d === 0n ? undefined : { num: n, den: d };
+}
+
+const gcd = (a: bigint, b: bigint): bigint => {
+  if (a < 0n) a = -a;
+  while (b) [a, b] = [b, a % b];
+  return a;
+};
+
+/** A Rational in millionths, rounded half away from zero. */
+function roundMicros(r: Rational): bigint {
+  const n = r.num * 1_000_000n;
+  const q = ((n < 0n ? -n : n) * 2n + r.den) / (2n * r.den);
+  return n < 0n ? -q : q;
+}
+
+/**
+ * Rounding each split to micro-shares on its own can leave a few micro-shares behind when the
+ * exact quantities add up to zero (three thirds of a share sold one by one, say), so a holding
+ * GnuCash shows as sold out would stay open. For accounts with any rounded split, this walks the
+ * splits in order and sets each one to the change in the rounded running balance instead: every
+ * balance is then within half a micro-share of GnuCash's, and exactly zero when GnuCash's is.
+ */
+export function settleShareRounding(book: GncBook): GncBook {
+  const inexact = new Set<string>();
+  for (const t of book.transactions) for (const s of t.splits) if (s.exactShares) inexact.add(s.accountGuid);
+  if (inexact.size === 0) return book;
+  const balances = new Map<string, Rational>();
+  for (const t of book.transactions) {
+    for (const s of t.splits) {
+      const exact = s.exactShares ?? { num: BigInt(s.shares), den: 1_000_000n };
+      delete s.exactShares;
+      if (!inexact.has(s.accountGuid)) continue;
+      const before = balances.get(s.accountGuid) ?? { num: 0n, den: 1n };
+      let num = before.num * exact.den + exact.num * before.den;
+      let den = before.den * exact.den;
+      const g = gcd(num, den) || 1n;
+      num /= g;
+      den /= g;
+      const after = { num, den };
+      balances.set(s.accountGuid, after);
+      s.shares = Number(roundMicros(after) - roundMicros(before));
+    }
+  }
+  return book;
 }
 
 /** The file isn't something we can import; the message is shown to the user. */
@@ -247,6 +311,7 @@ export function readBook(path: string): GncBook {
         value: s.vd ? rationalToCents(s.vn, s.vd) : 0,
         quantity: s.qd ? rationalToCents(s.qn, s.qd) : 0,
         shares: rationalToMicros(s.qn, s.qd),
+        exactShares: inexactMicros(s.qn, s.qd),
       });
       splitsByTx.set(s.tx, list);
     }
@@ -291,7 +356,7 @@ export function readBook(path: string): GncBook {
         bookPrices.push({ commodity, currency: cur, date: gnucashDate(p.date), value: rationalToMicros(p.vn, p.vd) });
       }
     }
-    return { currency, accounts, transactions, prices: bookPrices };
+    return settleShareRounding({ currency, accounts, transactions, prices: bookPrices });
   } catch (err) {
     if (err instanceof BookError) throw err;
     throw new BookError(`Couldn't read the book: ${err instanceof Error ? err.message : String(err)}`);

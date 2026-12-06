@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 import { parseCsv } from "../bank/parse";
-import { BookError, type GncAccount, type GncBook, type GncSplit, type GncTransaction } from "./read";
+import {
+  BookError,
+  settleShareRounding,
+  type GncAccount,
+  type GncBook,
+  type GncSplit,
+  type GncTransaction,
+  type Rational,
+} from "./read";
 
 /**
  * GnuCash's "Export Transactions to CSV" (File → Export), full layout: one row per split, with the
@@ -52,6 +60,15 @@ function toUnits(decimal: string, places: number): number {
   let units = BigInt(int || "0") * 10n ** BigInt(places) + BigInt(padded.slice(0, places) || "0");
   if (Number(padded[places]) >= 5) units += 1n;
   return Number(neg ? -units : units);
+}
+
+/** A normalised decimal as an exact Rational when it has more than six decimal places. */
+function inexactDecimal(decimal: string): Rational | undefined {
+  const neg = decimal.startsWith("-");
+  const [int = "0", frac = ""] = decimal.replace("-", "").split(".");
+  if (frac.length <= 6 || /^0*$/.test(frac.slice(6))) return undefined;
+  const num = BigInt(int + frac);
+  return { num: neg ? -num : num, den: 10n ** BigInt(frac.length) };
 }
 
 /** Dates come in the locale's format; work out day/month order from the whole file. */
@@ -222,6 +239,7 @@ export function readGnucashCsv(text: string): GncBook {
       value: voided ? 0 : toUnits(value, 2),
       quantity: voided ? 0 : toUnits(amount, 2),
       shares: voided ? 0 : toUnits(amount, 6),
+      exactShares: voided ? undefined : inexactDecimal(amount),
     };
     tx.splits.push(split);
   });
@@ -229,5 +247,5 @@ export function readGnucashCsv(text: string): GncBook {
   const transactions = [...byId.values()].sort((a, b) =>
     a.date < b.date ? -1 : a.date > b.date ? 1 : a.guid.localeCompare(b.guid),
   );
-  return { currency, accounts, transactions, prices: [] };
+  return settleShareRounding({ currency, accounts, transactions, prices: [] });
 }
