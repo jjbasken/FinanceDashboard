@@ -44,10 +44,14 @@ export function getSecurity(db: DbOrTx, householdId: number, id: number) {
 }
 
 /**
- * SQL for "security `s` has shares on hand": its transactions' signed share changes don't sum to
- * zero. Needs the securities table aliased as `s`.
+ * SQL for "security `s` has shares on hand": its transactions' signed share changes sum to more
+ * than zero. A negative sum (bad or partial import data) isn't a position worth pricing. Needs the
+ * securities table aliased as `s`.
+ *
+ * This counts every account in the household, including ones some members can't see: it decides
+ * what gets priced, and prices are shared by the household, so every member sees the same answer.
  */
-export const heldSql = sql`coalesce((select sum(t.shares) from investment_txns t where t.security_id = s.id), 0) <> 0`;
+export const heldSql = sql`coalesce((select sum(t.shares) from investment_txns t where t.security_id = s.id), 0) > 0`;
 
 export function listSecurities(db: DbOrTx, householdId: number): Security[] {
   const latest = db.all<{ securityId: number; close: number; date: string }>(sql`

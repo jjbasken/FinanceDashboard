@@ -55,6 +55,8 @@ export function InvestmentsPage() {
   const [securityDialog, setSecurityDialog] = useState<Security | "new" | null>(null);
   const [filter, setFilter] = useState<number | null>(null);
   const [showAllSecurities, setShowAllSecurities] = useState(false);
+  // Securities added on this visit stay listed, so a new one doesn't vanish before its first buy.
+  const [addedIds, setAddedIds] = useState<number[]>([]);
 
   const refresh = useMutation({
     mutationFn: () => api.post<PriceRefreshResult>("/investments/prices/refresh"),
@@ -99,7 +101,9 @@ export function InvestmentsPage() {
   const shownTxns = (txns.data ?? []).filter((t) => filter === null || t.securityId === filter);
   const error = accounts.error ?? securities.error ?? holdings.error ?? txns.error;
   const heldCount = (securities.data ?? []).filter((s) => s.held).length;
-  const shownSecurities = (securities.data ?? []).filter((s) => showAllSecurities || s.held);
+  const shownSecurities = (securities.data ?? []).filter(
+    (s) => showAllSecurities || s.held || addedIds.includes(s.id),
+  );
   const hasAnything = (summary?.accounts.length ?? 0) > 0 || (securities.data?.length ?? 0) > 0;
 
   return (
@@ -318,7 +322,10 @@ export function InvestmentsPage() {
       {securityDialog && (
         <SecurityDialog
           security={securityDialog === "new" ? undefined : securityDialog}
-          onClose={() => setSecurityDialog(null)}
+          onClose={(created) => {
+            if (created) setAddedIds((ids) => [...ids, created.id]);
+            setSecurityDialog(null);
+          }}
         />
       )}
     </>

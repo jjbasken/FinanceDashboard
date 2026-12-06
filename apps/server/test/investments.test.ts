@@ -43,7 +43,18 @@ async function setUp(quotes: Parameters<typeof fakePrices>[0] = {}) {
 describe("securities", () => {
   test("create, look up, rename and delete", async () => {
     const { c, vti, txn } = await setUp();
-    expect(vti).toMatchObject({ symbol: "VTI", type: "etf", autoPrice: true });
+    expect(vti).toEqual({
+      id: vti.id,
+      symbol: "VTI",
+      name: "Total Market",
+      type: "etf",
+      currency: "USD",
+      autoPrice: true,
+      held: false,
+      latestPrice: null,
+      latestPriceDate: null,
+      pricesCheckedAt: null,
+    });
     expect((await c.post("/api/investments/securities", { symbol: "VTI", name: "Again", type: "etf" })).status).toBe(
       409,
     );
