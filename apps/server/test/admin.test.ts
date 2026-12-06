@@ -124,7 +124,20 @@ describe("activity and logs", () => {
 
   test("a price refresh logs symbols it couldn't price", async () => {
     const { jeremy, logs } = await setUp();
-    await jeremy.post("/api/investments/securities", { symbol: "EPIC", name: "Epic Systems", type: "stock" });
+    const epic = (await jeremy.post("/api/investments/securities", { symbol: "EPIC", name: "Epic Systems", type: "stock" }))
+      .json as { id: number };
+    const brokerage = (
+      await jeremy.post("/api/accounts", { name: "Brokerage", type: "investment", startingBalance: 0, startingDate: "2026-01-01" })
+    ).json as { id: number };
+    // Only held securities are priced.
+    await jeremy.post("/api/investments/transactions", {
+      accountId: brokerage.id,
+      securityId: epic.id,
+      date: "2026-01-05",
+      action: "transfer_in",
+      shares: 1_000_000,
+      amount: 0,
+    });
     await jeremy.post("/api/investments/prices/refresh");
     expect((await logs("?level=warn&source=prices"))[0]).toMatchObject({
       message: "EPIC: Unknown symbol EPIC. Switched it to manual prices",

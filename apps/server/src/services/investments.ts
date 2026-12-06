@@ -43,6 +43,12 @@ export function getSecurity(db: DbOrTx, householdId: number, id: number) {
   return row;
 }
 
+/**
+ * SQL for "security `s` has shares on hand": its transactions' signed share changes don't sum to
+ * zero. Needs the securities table aliased as `s`.
+ */
+export const heldSql = sql`coalesce((select sum(t.shares) from investment_txns t where t.security_id = s.id), 0) <> 0`;
+
 export function listSecurities(db: DbOrTx, householdId: number): Security[] {
   const latest = db.all<{ securityId: number; close: number; date: string }>(sql`
     select p.security_id as securityId, p.close as close, p.date as date
@@ -52,6 +58,11 @@ export function listSecurities(db: DbOrTx, householdId: number): Security[] {
       and p.date = (select max(date) from prices where security_id = p.security_id)
   `);
   const byId = new Map(latest.map((p) => [p.securityId, p]));
+  const held = new Set(
+    db
+      .all<{ id: number }>(sql`select s.id as id from securities s where s.household_id = ${householdId} and ${heldSql}`)
+      .map((r) => r.id),
+  );
   return db
     .select({
       id: securities.id,
@@ -66,7 +77,12 @@ export function listSecurities(db: DbOrTx, householdId: number): Security[] {
     .where(eq(securities.householdId, householdId))
     .orderBy(asc(securities.symbol))
     .all()
-    .map((s) => ({ ...s, latestPrice: byId.get(s.id)?.close ?? null, latestPriceDate: byId.get(s.id)?.date ?? null }));
+    .map((s) => ({
+      ...s,
+      held: held.has(s.id),
+      latestPrice: byId.get(s.id)?.close ?? null,
+      latestPriceDate: byId.get(s.id)?.date ?? null,
+    }));
 }
 
 export function createSecurity(db: DbOrTx, householdId: number, input: CreateSecurityInput, importBatchId?: number) {

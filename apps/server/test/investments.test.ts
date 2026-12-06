@@ -240,7 +240,9 @@ describe("prices", () => {
     const list = async () => (await c.get("/api/investments/securities")).json as Security[];
     expect((await list())[0]!.pricesCheckedAt).toBeNull();
 
-    await c.post("/api/investments/securities", { symbol: "ZZZZ", name: "Unknown", type: "stock" });
+    const zzzz = (await c.post("/api/investments/securities", { symbol: "ZZZZ", name: "Unknown", type: "stock" }))
+      .json as Security;
+    await txn({ securityId: zzzz.id, date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(1) });
     const before = new Date().toISOString();
     await c.post("/api/investments/prices/refresh");
     const after = await list();
@@ -249,13 +251,22 @@ describe("prices", () => {
     expect(after.find((s) => s.symbol === "ZZZZ")!.pricesCheckedAt).toBeNull();
   });
 
-  test("securities you've sold out of stop getting price updates", async () => {
+  test("only securities you hold get price updates", async () => {
     const { c, txn, prices } = await setUp(quotes);
     await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
     await txn({ date: "2026-01-06", action: "sell", shares: 1 * SH, price: $(201) });
     await c.post("/api/investments/securities", { symbol: "WATCH", name: "Never traded", type: "stock" });
     await c.post("/api/investments/prices/refresh");
-    expect(prices.calls.map((x) => x.symbol)).toEqual(["WATCH"]);
+    expect(prices.calls).toEqual([]);
+    const held = async () =>
+      Object.fromEntries(((await c.get("/api/investments/securities")).json as Security[]).map((s) => [s.symbol, s.held]));
+    expect(await held()).toEqual({ VTI: false, WATCH: false });
+
+    // Buying back in resumes updates, filling in from the first transaction.
+    await txn({ date: "2026-02-02", action: "buy", shares: 1 * SH, price: $(210) });
+    expect(await held()).toEqual({ VTI: true, WATCH: false });
+    await c.post("/api/investments/prices/refresh");
+    expect(prices.calls).toEqual([expect.objectContaining({ symbol: "VTI", from: "2026-01-05" })]);
   });
 
   test("cash notes use the household's currency", async () => {
@@ -269,7 +280,9 @@ describe("prices", () => {
     const { c, vti, txn, position } = await setUp(quotes);
     await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
     await c.post(`/api/investments/securities/${vti.id}/prices`, { date: "2026-02-02", price: $(999) });
-    await c.post("/api/investments/securities", { symbol: "ZZZZ", name: "Unknown", type: "stock" });
+    const zzzz = (await c.post("/api/investments/securities", { symbol: "ZZZZ", name: "Unknown", type: "stock" }))
+      .json as Security;
+    await txn({ securityId: zzzz.id, date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(1) });
 
     const res = (await c.post("/api/investments/prices/refresh")).json;
     expect(res.errors).toEqual([{ symbol: "ZZZZ", message: "Unknown symbol ZZZZ. Switched it to manual prices" }]);
@@ -278,9 +291,11 @@ describe("prices", () => {
   });
 
   test("a symbol the provider has never priced is switched to manual prices", async () => {
-    const { c, prices } = await setUp(quotes);
+    const { c, txn, prices } = await setUp(quotes);
+    await txn({ date: "2026-01-05", action: "buy", shares: 1 * SH, price: $(200) });
     const epic = (await c.post("/api/investments/securities", { symbol: "EPIC", name: "Epic Systems", type: "stock" }))
       .json as Security;
+    await txn({ securityId: epic.id, date: "2026-01-02", action: "buy", shares: 1 * SH, price: $(100) });
     await c.post(`/api/investments/securities/${epic.id}/prices`, { date: "2026-01-02", price: $(100) });
 
     await c.post("/api/investments/prices/refresh");
@@ -317,7 +332,19 @@ describe("prices", () => {
     });
     const c = new Client(app);
     await c.post("/api/auth/setup", owner);
-    await c.post("/api/investments/securities", { symbol: "VTI", name: "Total Market", type: "etf" });
+    const account = (
+      await c.post("/api/accounts", { name: "Brokerage", type: "investment", startingBalance: 0, startingDate: "2026-01-01" })
+    ).json as Account;
+    const vti = (await c.post("/api/investments/securities", { symbol: "VTI", name: "Total Market", type: "etf" }))
+      .json as Security;
+    await c.post("/api/investments/transactions", {
+      accountId: account.id,
+      securityId: vti.id,
+      date: "2026-01-05",
+      action: "transfer_in",
+      shares: 1 * SH,
+      amount: 0,
+    });
     const res = (await c.post("/api/investments/prices/refresh")).json;
     expect(res.errors).toEqual([{ symbol: "VTI", message: "HTTP 500" }]);
     expect(((await c.get("/api/investments/securities")).json as Security[])[0]!.autoPrice).toBe(true);

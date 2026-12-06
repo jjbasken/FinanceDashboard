@@ -54,6 +54,7 @@ export function InvestmentsPage() {
   const [editing, setEditing] = useState<InvestmentTxn | "new" | null>(null);
   const [securityDialog, setSecurityDialog] = useState<Security | "new" | null>(null);
   const [filter, setFilter] = useState<number | null>(null);
+  const [showAllSecurities, setShowAllSecurities] = useState(false);
 
   const refresh = useMutation({
     mutationFn: () => api.post<PriceRefreshResult>("/investments/prices/refresh"),
@@ -62,9 +63,9 @@ export function InvestmentsPage() {
   });
 
   const colorOf = useSecurityColors(securities.data);
-  // The most recent time any automatically priced security was fetched.
+  // The most recent time any security that's still fetched automatically was checked.
   const lastChecked = (securities.data ?? [])
-    .filter((s) => s.autoPrice)
+    .filter((s) => s.autoPrice && s.held)
     .map((s) => s.pricesCheckedAt)
     .reduce<string | null>((a, b) => (b && (!a || b > a) ? b : a), null);
 
@@ -97,6 +98,8 @@ export function InvestmentsPage() {
     .sort((a, b) => Number(b.type === "investment") - Number(a.type === "investment"));
   const shownTxns = (txns.data ?? []).filter((t) => filter === null || t.securityId === filter);
   const error = accounts.error ?? securities.error ?? holdings.error ?? txns.error;
+  const heldCount = (securities.data ?? []).filter((s) => s.held).length;
+  const shownSecurities = (securities.data ?? []).filter((s) => showAllSecurities || s.held);
   const hasAnything = (summary?.accounts.length ?? 0) > 0 || (securities.data?.length ?? 0) > 0;
 
   return (
@@ -244,7 +247,19 @@ export function InvestmentsPage() {
 
         {(securities.data?.length ?? 0) > 0 && (
           <section className="card wide">
-            <h2>Securities</h2>
+            <div className="card-head">
+              <h2>
+                Securities{" "}
+                <span className="muted small">
+                  {heldCount} of {securities.data!.length} held
+                </span>
+              </h2>
+              {heldCount < securities.data!.length && (
+                <button className="link-button" onClick={() => setShowAllSecurities((v) => !v)}>
+                  {showAllSecurities ? "Show held only" : "Show all"}
+                </button>
+              )}
+            </div>
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
@@ -257,7 +272,14 @@ export function InvestmentsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {securities.data!.map((s) => (
+                  {shownSecurities.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        You don't hold any securities right now.
+                      </td>
+                    </tr>
+                  )}
+                  {shownSecurities.map((s) => (
                     <tr key={s.id}>
                       <td>
                         <span className="swatch" style={{ background: colorOf(s.id) ?? NEUTRAL }} />{" "}
@@ -268,7 +290,7 @@ export function InvestmentsPage() {
                         {s.latestPrice !== null ? formatPrice(s.latestPrice) : "–"}
                         {s.latestPriceDate && <span className="muted small"> {formatDate(s.latestPriceDate)}</span>}
                       </td>
-                      <td className="muted">{s.autoPrice ? "Automatic" : "Manual"}</td>
+                      <td className="muted">{!s.autoPrice ? "Manual" : s.held ? "Automatic" : "Paused (not held)"}</td>
                       <td className="amount">
                         <button className="link-button" onClick={() => setSecurityDialog(s)}>
                           Edit

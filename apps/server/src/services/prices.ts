@@ -1,6 +1,7 @@
 import type { PriceRefreshResult, SecurityLookup, SecurityType } from "@fd/shared";
 import { eq, sql } from "drizzle-orm";
 import type { DbOrTx } from "../db";
+import { heldSql } from "./investments";
 import { prices, securities } from "../db/schema";
 import type { Logger } from "./log";
 
@@ -118,9 +119,10 @@ const addDays = (date: string, n: number) => {
 };
 
 /**
- * Fetch any missing daily prices for securities with automatic pricing, from the day after the
- * last price we have (or the first transaction, up to ten years back) until today. Existing
- * prices, including manual ones, are never overwritten.
+ * Fetch any missing daily prices for securities with automatic pricing that you hold shares of,
+ * from the day after the last price we have (or the first transaction, up to ten years back)
+ * until today. Existing prices, including manual ones, are never overwritten. Buying back into a
+ * security fills in the prices missed while it wasn't held.
  *
  * A symbol the provider has never heard of, and has never given a price for (a private company's
  * stock, say), is switched to manual prices so it stops failing every refresh. One that has had
@@ -151,11 +153,8 @@ export async function refreshPrices(
            (select min(t.date) from investment_txns t where t.security_id = s.id) as firstTxn
     from securities s
     where s.auto_price = 1
-      -- Skip securities that were held and are now all sold; ones never traded still get prices.
-      and not (
-        exists (select 1 from investment_txns t where t.security_id = s.id)
-        and (select sum(t.shares) from investment_txns t where t.security_id = s.id) = 0
-      )
+      -- Only securities with shares on hand: sold-out and never-traded ones are left alone.
+      and ${heldSql}
       ${householdId === undefined ? sql`` : sql`and s.household_id = ${householdId}`}
   `);
 

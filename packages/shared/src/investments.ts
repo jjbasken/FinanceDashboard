@@ -183,6 +183,8 @@ export interface Security {
   type: SecurityType;
   currency: string;
   autoPrice: boolean;
+  /** Whether any shares are on hand. Prices are only fetched automatically for held securities. */
+  held: boolean;
   latestPrice: number | null;
   latestPriceDate: string | null;
   /** When a price refresh last succeeded for it (ISO timestamp), or null if never. */
