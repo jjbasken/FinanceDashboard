@@ -535,7 +535,7 @@ export function SecurityDialog(props: { security?: Security; onClose: (created?:
       <label className="checkbox">
         <input type="checkbox" checked={autoPrice} onChange={(e) => setAutoPrice(e.target.checked)} />
         <span>
-          Fetch prices automatically <small className="muted">(daily, from Yahoo Finance)</small>
+          Fetch prices automatically <small className="muted">(daily from Yahoo Finance, while you hold shares)</small>
         </span>
       </label>
       {s && <PriceHistory security={s} autoPrice={autoPrice} />}
@@ -630,7 +630,9 @@ function PriceHistory(props: { security: Security; autoPrice: boolean }) {
       </div>
       <small className="muted">
         {props.autoPrice
-          ? s.pricesCheckedAt
+          ? !s.held
+            ? `Prices aren't fetched while you hold no shares${s.pricesCheckedAt ? `; last checked with Yahoo Finance ${formatTimestamp(s.pricesCheckedAt)}` : ""}.`
+            : s.pricesCheckedAt
             ? `Prices last checked with Yahoo Finance ${formatTimestamp(s.pricesCheckedAt)}.`
             : "Not checked with Yahoo Finance yet."
           : "Prices are entered by hand."}

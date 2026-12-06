@@ -54,8 +54,10 @@ export const investmentRoutes = new Hono<AppEnv>()
 
   .post("/securities", async (c) => {
     const input = await parseBody(c, createSecurityInput);
-    const security = createSecurity(c.var.db, actorOf(c).householdId, input);
-    return c.json(security, 201);
+    const { householdId } = actorOf(c);
+    const { id } = createSecurity(c.var.db, householdId, input);
+    // Answer in the same shape as the list, so the client gets a whole Security.
+    return c.json(listSecurities(c.var.db, householdId).find((s) => s.id === id)!, 201);
   })
 
   .patch("/securities/:id", async (c) => {
