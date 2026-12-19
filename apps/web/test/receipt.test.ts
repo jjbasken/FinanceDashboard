@@ -110,3 +110,48 @@ test("tips count once and reconcile with the final payment in cents", () => {
     "Total 12.00\nSuggested tip 2.00",
   ]) expect(scannedBody(text)).toMatchObject({ body: { amount: -1200 } });
 });
+
+test("partially refunded labels credit only the refund and never fall back to the sale", () => {
+  for (const line of ["Partially refunded $15.00", "PARTIALLY REFUNDED:\n15.00"]) {
+    expect(scannedBody("Shop\nGrand Total 100.00\n" + line)).toMatchObject({ body: { amount: 1500 } });
+  }
+  for (const line of ["Total Refund $1S.00", "Partially refunded: unreadable", "Refund Total 15.00\nAmount refunded 25.00"]) {
+    const receipt = parseReceipt("Grand Total 100.00\n" + line);
+    expect(receipt.refund).toBe(true);
+    expect(receipt.total).toBeUndefined();
+  }
+});
+
+test("zero, unreadable and conflicting final totals require manual entry", () => {
+  for (const text of [
+    "Total 20.00\nDiscount 20.00\nGrand Total 0.00",
+    "Grand Total $0.00\nTotal 20.00\nAmount Paid 20.00",
+    "Total 20.00\nGrand Total $O.OO",
+    "Total 20.00\nTotal 10.00",
+    "Total 20.00\nTotal 0.00",
+  ]) {
+    const draft = blankDraft("2026-12-19");
+    const { patch } = receiptFields(parseReceipt("Shop\n" + text), draft, draft.date, lookups);
+    expect(needsEntryAmount({ ...draft, ...patch }, true)).toBe(true);
+  }
+  expect(parseReceipt("Total 20.00\nBalance Due 0.00").total).toBe("20.00");
+  expect(parseReceipt("Total 20.00\nTotal 20.00").total).toBe("20.00");
+});
+
+test("zero change allows tip reconciliation while real change still excludes cash tendered", () => {
+  for (const change of ["Change 0.00", "CHANGE DUE: $0.00", "Change:\n0.00"]) {
+    expect(scannedBody("Cafe\nTotal 10.00\nTip 2.00\nTotal Paid 12.00\n" + change))
+      .toMatchObject({ body: { amount: -1200 } });
+  }
+  expect(parseReceipt("Amount Paid 20.00\nChange 8.00").total).toBeUndefined();
+});
+
+test("refund dates take precedence over the original sale date", () => {
+  for (const text of [
+    "Original purchase 11/22/26\nREFUND\n12/18/26\nTotal 15.00",
+    "Purchase date: 11/22/26\nRefund date: 12/18/26\nAmount refunded 15.00",
+    "Return date 2026-12-18\nOriginal date 11/22/26\nRefund total 15.00",
+    "11/22/26\nREFUNDED\n12/18/26\nTotal 15.00",
+  ]) expect(scannedBody(text)).toMatchObject({ body: { date: "2026-12-18", amount: 1500 } });
+  expect(parseReceipt("Original purchase 11/22/26\nREFUND\nTotal 15.00").date).toBeUndefined();
+});
