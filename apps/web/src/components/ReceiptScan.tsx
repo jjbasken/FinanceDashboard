@@ -4,7 +4,8 @@ import { Dialog } from "./Dialog";
 import { useEffect, useRef, useState } from "react";
 import type { Receipt } from "../receipt";
 
-export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }) {
+/** onRead returns the status to show, or a promise of it while a review dialog is open. */
+export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string | Promise<string> }) {
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,7 +28,13 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
     try {
       const { scanReceipt } = await import("../scanReceipt");
       const receipt = await scanReceipt(file, controller.signal);
-      if (!controller.signal.aborted) setMessage(apply.current(receipt));
+      if (controller.signal.aborted) return;
+      // The review dialog is not part of the scan, so it must not time out.
+      clearTimeout(timeout);
+      setBusy(false);
+      setMessage("");
+      const status = await apply.current(receipt);
+      if (!controller.signal.aborted) setMessage(status);
     } catch {
       if (!controller.signal.aborted) setMessage("Couldn’t read this image. Try a clear, upright photo or enter details manually.");
     } finally {
@@ -37,7 +44,10 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
   }
 
   return <div className="receipt-scan">
-    <input ref={input} type="file" hidden accept="image/*" aria-label="Receipt photo" onChange={e => {
+    {/* Picking a photo is not an edit; the dialog tracks changes from the draft once a scan applies. */}
+    <input ref={input} type="file" hidden accept="image/*" aria-label="Receipt photo"
+      onInput={e => e.stopPropagation()} onChange={e => {
+      e.stopPropagation();
       const file = e.target.files?.[0];
       e.target.value = "";
       if (file) void read(file);
@@ -52,9 +62,11 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
   </div>;
 }
 
-export function ReceiptReview({ receipt, current, split, merchant, date, category, onApply, onClose }: {
+export function ReceiptReview({ receipt, current, income, split, merchant, date, category, onApply, onClose }: {
   receipt: Receipt;
   current: string;
+  /** The form is currently recording income, as after an earlier refund scan. */
+  income: boolean;
   split: boolean;
   merchant: string;
   date: string;
@@ -76,7 +88,9 @@ export function ReceiptReview({ receipt, current, split, merchant, date, categor
   return <Dialog title={receipt.refund ? "Review refund" : "Review receipt"}
     submitLabel={receipt.refund ? "Apply as income" : "Apply as expense"}
     onClose={onClose} onSubmit={apply} error={error} guardChanges={false}>
-    {receipt.refund && <p>This looks like a refund. Applying it switches the transaction to Income{split && " and reverses the split amounts"}.</p>}
+    {receipt.refund && !income && <p>This looks like a refund. Applying it switches the transaction to Income{split && " and reverses the split amounts"}.</p>}
+    {receipt.refund && income && <p>This looks like a refund. It will be recorded as income.</p>}
+    {!receipt.refund && income && <p>This looks like a purchase. Applying it switches the transaction back to Expense{split && " and reverses the split amounts"}.</p>}
     <div className="field">
       <span>Transaction after applying</span>
       <strong>{merchant || "No merchant"}</strong>
@@ -86,7 +100,7 @@ export function ReceiptReview({ receipt, current, split, merchant, date, categor
       <small className="muted">Keeping your merchant entry. The scan read “{receipt.merchant}”.</small>}
     {receipt.date && receipt.date !== date &&
       <small className="muted">Keeping your date entry. The scan read {receipt.date}.</small>}
-    {current && <p>The current expense amount is <strong>{current}</strong>. Applying replaces it with the amount below.</p>}
+    {current && <p>The current {income ? "income" : "expense"} amount is <strong>{current}</strong>. Applying replaces it with the amount below.</p>}
     {receipt.conflictingPayments
       ? <p>The receipt lists different payments ({receipt.conflictingPayments.join(", ")}). Check the receipt and enter the correct total.</p>
       : receipt.total ? <p>The scanned amount is <strong>{receipt.total}</strong>.</p>

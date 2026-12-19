@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { serveStatic } from "hono/bun";
+import { etag } from "hono/etag";
 import { createApp } from "./app";
 import { dataDir } from "./config";
 import { openDb } from "./db";
@@ -121,6 +122,12 @@ if (existsSync(join(webDist, "index.html"))) {
     await next();
     c.header("Cache-Control", "no-cache");
     c.header("Content-Type", "application/manifest+json");
+  });
+  // The OCR engine is about 4 MB and its file names are not hashed. Revalidate it by content so
+  // each scan reuses the browser's copy until a new build changes it.
+  app.use("/ocr/*", etag(), async (c, next) => {
+    await next();
+    if (c.res.ok || c.res.status === 304) c.header("Cache-Control", "no-cache");
   });
   app.get("*", (c, next) => (c.req.path.startsWith("/api/") ? next() : assets(c, next)));
   // Client-side routes (e.g. /budget) all get the SPA shell.

@@ -68,7 +68,7 @@ export function TransactionEditor(props: {
   );
   const [initial] = useState<Draft>(() => original ?? { ...blankDraft(props.initialDate), categoryId: props.initialCategory ?? null });
   const [d, setDraft] = useState<Draft>(initial);
-  const [review, setReview] = useState<Receipt | null>(null);
+  const [review, setReview] = useState<{ receipt: Receipt; done: (status: string) => void } | null>(null);
   const [scanned, setScanned] = useState(false);
   const [origins, setOrigins] = useState<ReceiptOrigins>({});
   const [side, setSide] = useState<Side>(() => ((t ? t.amount > 0 : props.initialIncome) ? "deposit" : "payment"));
@@ -160,12 +160,13 @@ export function TransactionEditor(props: {
     return receiptFields(receipt, d, initial.date, l, reviewedAmount, origins);
   }
 
-  const preview = review && { ...d, ...planReceipt(review).patch };
+  const preview = review && { ...d, ...planReceipt(review.receipt).patch };
 
   function applyReceipt(receipt: Receipt, reviewedAmount?: string) {
     const { patch, fields } = planReceipt(receipt, reviewedAmount);
     if (!fields.length) return "No new details found. Check the photo or enter details manually.";
-    if (receipt.refund) flip("deposit");
+    // Every applied scan sets the amount, so it also sets the direction.
+    flip(receipt.refund ? "deposit" : "payment");
     setScanned(true);
     set(patch, "scan");
     return "Filled " + fields.join(", ") + ". Check all details before saving.";
@@ -182,11 +183,11 @@ export function TransactionEditor(props: {
       error={error ?? (create.error ?? update.error ?? remove.error)?.message}
     >
       <div className="txn-form">
-        {!t && !transferMode && side === "payment" && !pending && (
+        {/* Stay available after a refund switches the form to Income, so a wrong photo can be rescanned. */}
+        {!t && !transferMode && (side === "payment" || scanned) && !pending && (
           <ReceiptScan onRead={receipt => {
             if (!needsReceiptReview(receipt, d, scanned)) return applyReceipt(receipt);
-            setReview(receipt);
-            return "";
+            return new Promise<string>(done => setReview({ receipt, done }));
           }} />
         )}
         <div className="field-row txn-amount-row">
@@ -395,12 +396,12 @@ export function TransactionEditor(props: {
         )}
       </div>
     </Dialog>
-    {review && preview && <ReceiptReview receipt={review} current={sidedText(d, side)} split={d.split}
+    {review && preview && <ReceiptReview receipt={review.receipt} current={sidedText(d, side)} income={side === "deposit"} split={d.split}
       merchant={preview.payeeId == null ? preview.payeeName : payeeLabel(l.payeeById.get(preview.payeeId))}
       date={preview.date}
       category={!showCategory ? undefined : preview.split ? "Split" :
         preview.categoryId == null ? "Uncategorized" : l.categoryName.get(preview.categoryId)}
-      onClose={() => setReview(null)}
-      onApply={amount => { applyReceipt(review, amount); setReview(null); }} />}
+      onClose={() => { review.done("Receipt not applied. The transaction is unchanged."); setReview(null); }}
+      onApply={amount => { review.done(applyReceipt(review.receipt, amount)); setReview(null); }} />}
   </>);
 }
