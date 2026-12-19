@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseReceipt, receiptFields } from "../src/receipt";
-import { blankDraft, buildBody } from "../src/components/registerModel";
+import { blankDraft, buildBody, needsEntryAmount } from "../src/components/registerModel";
 import type { Account, Payee } from "@fd/shared";
 
 test("extracts purchase fields without using subtotal, tax or cash", () => {
@@ -8,20 +8,19 @@ test("extracts purchase fields without using subtotal, tax or cash", () => {
     .toEqual({ merchant: "Corner Market", date: "2026-12-18", total: "10.87" });
 });
 
-test("prefers the final amount paid and accepts a wrapped total", () => {
+test("prefers the grand total and accepts a wrapped total", () => {
   expect(parseReceipt("Cafe\n2024-02-29\nTotal 980.00\nGrand Total:\n$1,120.00\nBalance Due 0.00"))
     .toEqual({ merchant: "Cafe", date: "2024-02-29", total: "1120.00" });
 });
 
 test("leaves invalid dates and unsupported amounts blank", () => {
-  for (const line of ["Subtotal 9.10", "TOTAL TAX 0.50", "TOTAL -5.00", "Total 5O.00", "Cash 50.00"]) {
+  for (const line of ["Subtotal 9.10", "TOTAL TAX 0.50", "Total 5O.00", "Cash 50.00"]) {
     const result = parseReceipt("02/29/2025\n" + line);
     expect(result.date).toBeUndefined();
     expect(result.total).toBeUndefined();
     expect(result.merchant).toBeUndefined();
   }
 });
-
 
 test("matches an existing merchant and saves a purchase as an expense", () => {
   const account = { onBudget: true } as Account;
@@ -35,4 +34,39 @@ test("matches an existing merchant and saves a purchase as an expense", () => {
   });
   const edited = { ...draft, payment: "2.75", date: "2026-12-12", payeeName: "Other", categoryId: 2 };
   expect(receiptFields(receipt, edited, draft.date, lookups).patch).toEqual({});
+});
+
+test("payment, split tender and change never override a purchase total", () => {
+  for (const text of [
+    "Grand Total 22.00\nAmount Paid 25.00\nChange 3.00",
+    "TOTAL 22.00\nGift Card 7.00\nAMOUNT PAID 15.00",
+    "TOTAL PAID 25.00\nTotal 22.00",
+    "Total 22.00\nBalance due 2.00",
+  ]) expect(parseReceipt(text).total).toBe("22.00");
+  expect(parseReceipt("Amount Paid 25.00\nChange 3.00").total).toBeUndefined();
+});
+
+const lookups = { account: { onBudget: true } as Account, payeeById: new Map<number, Payee>() };
+
+test("flags refund receipts for confirmation and applies them as positive deposits", () => {
+  for (const text of ["REFUND\nTOTAL $15.00", "Return receipt\nTotal 15.00", "Amount refunded $15.00", "REFUND:\n15.00",
+    "Total -$15.00", "Total $-15.00", "Total ($15.00)", "Total 15.00-"]) {
+    const receipt = parseReceipt(text);
+    expect(receipt.refund).toBe(true);
+    const draft = blankDraft("2026-12-19");
+    const { patch } = receiptFields(receipt, draft, draft.date, lookups);
+    expect(patch.payment).toBeUndefined();
+    expect(buildBody({ ...draft, ...patch })).toMatchObject({ body: { amount: 1500 } });
+  }
+  expect(parseReceipt("Shop\nTotal 15.00\nReturn policy: 30 days\nNo refunds").refund).toBeUndefined();
+});
+
+test("a scanned merchant requires a nonzero amount even after editing", () => {
+  const draft = blankDraft("2026-12-19");
+  const { patch } = receiptFields(parseReceipt("Cafe\nTotal unreadable"), draft, draft.date, lookups);
+  const scanned = { ...draft, ...patch };
+  expect(needsEntryAmount(scanned, true)).toBe(true);
+  expect(needsEntryAmount({ ...scanned, payment: "1-1" }, true)).toBe(true);
+  expect(needsEntryAmount({ ...scanned, payment: "5" }, true)).toBe(false);
+  expect(needsEntryAmount(scanned, false)).toBe(false);
 });

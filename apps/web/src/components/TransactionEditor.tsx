@@ -9,7 +9,7 @@ import { AmountInput } from "./AmountInput";
 import { Autocomplete } from "./Autocomplete";
 import { Dialog } from "./Dialog";
 import {
-  amountOf,
+  needsEntryAmount,
   blankDraft,
   buildBody,
   choosesBudget,
@@ -68,6 +68,7 @@ export function TransactionEditor(props: {
   );
   const [initial] = useState<Draft>(() => original ?? { ...blankDraft(props.initialDate), categoryId: props.initialCategory ?? null });
   const [d, setDraft] = useState<Draft>(initial);
+  const [scanned, setScanned] = useState(false);
   const [side, setSide] = useState<Side>(() => ((t ? t.amount > 0 : props.initialIncome) ? "deposit" : "payment"));
   const [transferMode, setTransferMode] = useState(() => !!(t?.payeeId && l.payeeById.get(t.payeeId)?.transferAccountId));
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +124,7 @@ export function TransactionEditor(props: {
     const bad = amountError();
     if (bad) return setError(bad);
     if (transferMode && !l.payeeById.get(d.payeeId ?? -1)?.transferAccountId) return setError("Choose a destination account");
-    if (!original && amountOf(d) === 0 && !d.payeeName && !d.payeeId) return setError("Enter an amount");
+    if (!original && needsEntryAmount(d, scanned)) return setError("Enter an amount");
     const built = buildBody(d, original);
     if (built.error !== null) return setError(built.error);
     const done = { onSuccess: () => { props.onSaved?.(); props.onClose(); } };
@@ -166,8 +167,12 @@ export function TransactionEditor(props: {
         {!t && !transferMode && side === "payment" && !pending && (
           <ReceiptScan onRead={receipt => {
             const { patch, fields } = receiptFields(receipt, d, initial.date, l);
-            if (!fields.length) return "No new details found. Check the photo or enter details manually.";
+            if (receipt.refund && d.deposit) return "Check the existing negative amount. Clear it before scanning a refund.";
+            if (receipt.refund) flip("deposit");
+            if (!fields.length && !receipt.refund) return "No new details found. Check the photo or enter details manually.";
+            setScanned(true);
             set(patch);
+            if (!receipt.total && !d.payment && !d.deposit) return "Couldn’t read the total. Enter an amount before saving.";
             return "Filled " + fields.join(", ") + ". Check all details before saving.";
           }} />
         )}

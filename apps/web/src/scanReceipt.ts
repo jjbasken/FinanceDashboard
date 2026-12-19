@@ -1,10 +1,11 @@
-import { createWorker, OEM, PSM } from "tesseract.js";
 import { parseReceipt } from "./receipt";
 
 export async function scanReceipt(file: File, signal: AbortSignal) {
+  signal.throwIfAborted();
   const image = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   try {
+    signal.throwIfAborted();
     // Limit the working set for full-resolution phone photos.
     const scale = Math.min(1, 2400 / Math.max(image.width, image.height));
     canvas.width = Math.round(image.width * scale);
@@ -17,22 +18,42 @@ export async function scanReceipt(file: File, signal: AbortSignal) {
     image.close();
   }
   signal.throwIfAborted();
-  const worker = await createWorker("eng", OEM.LSTM_ONLY, {
-    workerBlobURL: false,
-    workerPath: "/ocr/worker.min.js",
-    corePath: "/ocr/tesseract-core-lstm.wasm.js",
-    langPath: "/ocr",
-    errorHandler: () => {}, // The rejected job is handled by the form.
-  });
-  const stop = () => void worker.terminate();
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(value => value ? resolve(value) : reject(new Error("Image encoding failed"))));
+  return recognizeReceipt(new Uint8Array(await blob.arrayBuffer()), signal);
+}
+
+// Tesseract.js 7's createWorker only exposes terminate() after initialization.
+// Own the dedicated worker from the first message so abort can stop any stage.
+export async function recognizeReceipt(image: Uint8Array, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const worker = new Worker("/ocr/worker.min.js");
+  let rejectJob: (reason: unknown) => void;
+  const abort = () => rejectJob(signal.reason);
+  signal.addEventListener("abort", abort);
+  function job<T = unknown>(action: string, payload: object) {
+    return new Promise<T>((resolve, reject) => {
+      rejectJob = reject;
+      signal.throwIfAborted();
+      worker.onerror = worker.onmessageerror = () => reject(new Error("OCR worker failed"));
+      worker.onmessage = ({ data }) => {
+        if (data.jobId !== action) return;
+        if (data.status === "resolve") resolve(data.data);
+        if (data.status === "reject") reject(new Error("OCR failed during " + action));
+      };
+      worker.postMessage({ workerId: "receipt", jobId: action, action, payload });
+    });
+  }
+
   try {
-    signal.throwIfAborted();
-    signal.addEventListener("abort", stop);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
-    const { data } = await worker.recognize(canvas);
-    return parseReceipt(data.text);
+    await job("load", { options: { lstmOnly: true, corePath: "/ocr/tesseract-core-lstm.wasm.js" } });
+    await job("loadLanguage", { langs: "eng", options: { langPath: "/ocr", gzip: true, lstmOnly: true } });
+    await job("initialize", { langs: "eng", oem: 1 }); // LSTM only
+    await job("setParameters", { params: { tessedit_pageseg_mode: "6" } }); // Single text block
+    const result = await job<{ text: string }>("recognize", { image, options: {}, output: { text: true } });
+    return parseReceipt(result.text);
   } finally {
-    signal.removeEventListener("abort", stop);
-    stop();
+    signal.removeEventListener("abort", abort);
+    worker.terminate();
   }
 }

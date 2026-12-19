@@ -4,6 +4,7 @@ export interface Receipt {
   merchant?: string;
   date?: string;
   total?: string;
+  refund?: boolean;
 }
 
 function receiptDate(line: string) {
@@ -21,20 +22,35 @@ function receiptDate(line: string) {
 export function parseReceipt(text: string): Receipt {
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const receipt: Receipt = {};
+  const hasChange = lines.some(line => /^change\b/i.test(line));
   let priority = 0;
   for (const [i, line] of lines.entries()) {
     if (!receipt.date && !/\b(exp|expires|expiration|valid thru)\b/i.test(line)) {
       receipt.date = receiptDate(line);
     }
-    // Require a labeled amount. Cash tendered and change can both exceed the purchase.
-    const label = line.match(/^(grand total|total paid|total due|total amount|amount paid|amount due|balance due|total)\b[\s:*=]*/i);
+    // Ignore boilerplate such as "return policy" or "no refunds".
+    if (/^(?:(?:customer|merchandise|sale|credit)\s+)?(?:refund|return)(?:\s+(?:receipt|transaction|issued))?[\s:*-]*$/i.test(line)) {
+      receipt.refund = true;
+      if (!/^refund[\s:]*$/i.test(line)) continue;
+    }
+    const label = line.match(/^(grand total|total refund|refund total|refund amount|amount refunded|refund|return total|total paid|total due|total amount|amount paid|amount due|balance due|total)\b[\s:*=]*/i);
     if (label) {
+      const kind = label[1]!.toLowerCase();
+      if (kind !== "refund" && /refund|return/.test(kind)) receipt.refund = true;
       const value = line.slice(label[0].length) || lines[i + 1] || "";
-      const amount = value.match(/^\$?\s*(\d{1,3}(?:,\d{3})+|\d+)\.\s*(\d{2})\s*(?:USD)?$/i);
-      const rank = /^(grand|total paid|amount paid)/i.test(line) ? 3 : /^total/i.test(line) ? 2 : 1;
-      if (amount && rank >= priority && Number(amount[1]!.replaceAll(",", "") + amount[2]) > 0) {
-        receipt.total = amount[1]!.replaceAll(",", "") + "." + amount[2];
+      const amount = value.match(/^(\(?\s*-?\s*\$?\s*-?\s*)(\d{1,3}(?:,\d{3})+|\d+)\.\s*(\d{2})\s*([)-]?)\s*(?:USD)?$/i);
+      if (!amount) continue;
+      const total = amount[2]!.replaceAll(",", "") + "." + amount[3];
+      if (Number(total) === 0) continue;
+      // Payment lines can be cash tendered or only one part of a split payment.
+      if (kind.endsWith("paid") && hasChange) continue;
+      const rank = kind === "grand total" ? 4
+        : kind === "total" || kind === "total amount" || /refund|return/.test(kind) ? 3
+        : kind.endsWith("due") ? 2 : 1;
+      if (rank >= priority) {
+        receipt.total = total;
         priority = rank;
+        if (/refund|return/.test(kind) || /[-(]/.test(amount[1]!) || amount[4]) receipt.refund = true;
       }
       continue;
     }
@@ -49,7 +65,7 @@ export function parseReceipt(text: string): Receipt {
 
 /** Apply suggestions only to fields still blank or at their original default. */
 export function receiptFields(
-  { merchant, date, total }: Receipt,
+  { merchant, date, total, refund }: Receipt,
   d: Draft,
   initialDate: string,
   l: Pick<Lookups, "account" | "payeeById">,
@@ -57,7 +73,8 @@ export function receiptFields(
   const patch: Partial<Draft> = {};
   const fields: string[] = [];
   if (total && !d.payment && !d.deposit) {
-    patch.payment = total;
+    if (refund) patch.deposit = total;
+    else patch.payment = total;
     fields.push("amount");
   }
   if (merchant && !d.payeeName && d.payeeId == null) {

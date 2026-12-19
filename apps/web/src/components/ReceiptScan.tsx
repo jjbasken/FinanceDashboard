@@ -1,3 +1,4 @@
+import { askConfirm } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import type { Receipt } from "../receipt";
 
@@ -24,6 +25,14 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
     try {
       const { scanReceipt } = await import("../scanReceipt");
       const receipt = await scanReceipt(file, controller.signal);
+      clearTimeout(timeout);
+      if (controller.signal.aborted) return;
+      if (receipt.refund && !await askConfirm(
+        "This looks like a refund. Switch this transaction to Income and apply the receipt? Cancel to leave the form unchanged.",
+      )) {
+        if (!controller.signal.aborted) setMessage("Receipt skipped. No details changed.");
+        return;
+      }
       if (!controller.signal.aborted) setMessage(apply.current(receipt));
     } catch {
       if (!controller.signal.aborted) setMessage("Couldn’t read this image. Try a clear, upright photo or enter details manually.");
