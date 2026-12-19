@@ -1,3 +1,4 @@
+import { centsToInput, parseCents } from "@fd/shared";
 import type { Draft, Lookups } from "./components/registerModel";
 
 export interface Receipt {
@@ -19,38 +20,59 @@ function receiptDate(line: string) {
   if (Number.isFinite(parsed.valueOf()) && parsed.toISOString().startsWith(date)) return date;
 }
 
+function receiptAmount(value: string) {
+  const match = value.match(/^(\(?\s*-?\s*\$?\s*-?\s*)(\d{1,3}(?:,\d{3})+|\d+)\.\s*(\d{2})\s*([)-]?)\s*(?:USD)?$/i);
+  if (!match) return;
+  const cents = parseCents(match[2] + "." + match[3]);
+  if (cents == null || !Number.isSafeInteger(cents)) return;
+  return { cents, negative: /[-(]/.test(match[1]!) || !!match[4] };
+}
+
 export function parseReceipt(text: string): Receipt {
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const receipt: Receipt = {};
   const hasChange = lines.some(line => /^change\b/i.test(line));
-  let priority = 0;
+  let purchase: { cents: number; rank: number; line: number } | undefined;
+  let refund: number | undefined;
+  let partial = false;
+  let tip: { cents: number; line: number } | undefined;
+  let paid: number | undefined;
   for (const [i, line] of lines.entries()) {
     if (!receipt.date && !/\b(exp|expires|expiration|valid thru)\b/i.test(line)) {
       receipt.date = receiptDate(line);
     }
-    // Ignore boilerplate such as "return policy" or "no refunds".
-    if (/^(?:(?:customer|merchandise|sale|credit)\s+)?(?:refund|return)(?:\s+(?:receipt|transaction|issued))?[\s:*-]*$/i.test(line)) {
+    // Match transaction headers without treating a store's return policy as a refund.
+    if (/^(?:(?:customer|merchandise|sale|credit|partial|partially)\s+)?(?:refund(?:ed)?|return(?:ed)?)(?:\s+(?:receipt|transaction|issued))?(?:\s*#\s*\d+)?[\s:*-]*$/i.test(line)) {
       receipt.refund = true;
-      if (!/^refund[\s:]*$/i.test(line)) continue;
+      if (/^partial/i.test(line)) partial = true;
+      // Bare labels can introduce a wrapped amount. Other headers are never merchants.
+      if (!/^(?:partial refund|refund(?:ed)?|return)[\s:]*$/i.test(line)) continue;
     }
-    const label = line.match(/^(grand total|total refund|refund total|refund amount|amount refunded|refund|return total|total paid|total due|total amount|amount paid|amount due|balance due|total)\b[\s:*=]*/i);
+    const label = line.match(/^(grand total|total refund(?:ed)?|refund total|refund amount|amount refunded|partial refund|refunded|refund|return total|return|total paid|total due|total amount|amount paid|amount due|balance due|total|tip|gratuity)\b[\s:*=]*/i);
     if (label) {
       const kind = label[1]!.toLowerCase();
-      if (kind !== "refund" && /refund|return/.test(kind)) receipt.refund = true;
       const value = line.slice(label[0].length) || lines[i + 1] || "";
-      const amount = value.match(/^(\(?\s*-?\s*\$?\s*-?\s*)(\d{1,3}(?:,\d{3})+|\d+)\.\s*(\d{2})\s*([)-]?)\s*(?:USD)?$/i);
-      if (!amount) continue;
-      const total = amount[2]!.replaceAll(",", "") + "." + amount[3];
-      if (Number(total) === 0) continue;
-      // Payment lines can be cash tendered or only one part of a split payment.
-      if (kind.endsWith("paid") && hasChange) continue;
-      const rank = kind === "grand total" ? 4
-        : kind === "total" || kind === "total amount" || /refund|return/.test(kind) ? 3
-        : kind.endsWith("due") ? 2 : 1;
-      if (rank >= priority) {
-        receipt.total = total;
-        priority = rank;
-        if (/refund|return/.test(kind) || /[-(]/.test(amount[1]!) || amount[4]) receipt.refund = true;
+      const amount = receiptAmount(value);
+      if (!amount && /^(?:partial refund|refund total|refund amount|amount refunded|total refunded|return total)$/.test(kind)) {
+        receipt.refund = true;
+        partial = true;
+      }
+      if (!amount?.cents) continue;
+      const { cents, negative } = amount;
+      if (kind === "tip" || kind === "gratuity") {
+        if (!negative) tip = { cents, line: i };
+      } else if (negative && (kind.endsWith("due") || kind.endsWith("paid"))) {
+        // A negative balance or tender line can be change owed to the customer.
+        continue;
+      } else if (/refund|return/.test(kind) || negative) {
+        // Keep the refund separate from the original sale, regardless of print order.
+        receipt.refund = true;
+        refund = cents;
+      } else if (kind.endsWith("paid")) {
+        if (!hasChange) paid = cents;
+      } else {
+        const rank = kind === "grand total" ? 3 : kind.endsWith("due") ? 1 : 2;
+        if (!purchase || rank >= purchase.rank) purchase = { cents, rank, line: i };
       }
       continue;
     }
@@ -60,6 +82,17 @@ export function parseReceipt(text: string): Receipt {
       receipt.merchant = line.replace(/^welcome to\s+/i, "");
     }
   }
+  let total = purchase?.cents ?? paid;
+  if (receipt.refund) {
+    // Never substitute the original sale for a missing partial refund.
+    total = refund ?? (partial ? undefined : total);
+  } else if (purchase && tip && tip.line > purchase.line) {
+    // A tip before the total is already included. A later tip can explain why
+    // the final payment exceeds the printed check, unlike cash or split tender.
+    const withTip = purchase.cents + tip.cents;
+    if (paid === withTip || (paid == null && !hasChange && purchase.rank === 2)) total = withTip;
+  }
+  if (total && Number.isSafeInteger(total)) receipt.total = centsToInput(total);
   return receipt;
 }
 

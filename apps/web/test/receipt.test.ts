@@ -42,6 +42,7 @@ test("payment, split tender and change never override a purchase total", () => {
     "TOTAL 22.00\nGift Card 7.00\nAMOUNT PAID 15.00",
     "TOTAL PAID 25.00\nTotal 22.00",
     "Total 22.00\nBalance due 2.00",
+    "Total 22.00\nBalance due -3.00",
   ]) expect(parseReceipt(text).total).toBe("22.00");
   expect(parseReceipt("Amount Paid 25.00\nChange 3.00").total).toBeUndefined();
 });
@@ -69,4 +70,43 @@ test("a scanned merchant requires a nonzero amount even after editing", () => {
   expect(needsEntryAmount({ ...scanned, payment: "1-1" }, true)).toBe(true);
   expect(needsEntryAmount({ ...scanned, payment: "5" }, true)).toBe(false);
   expect(needsEntryAmount(scanned, false)).toBe(false);
+});
+
+function scannedBody(text: string) {
+  const draft = blankDraft("2026-12-19");
+  const { patch } = receiptFields(parseReceipt(text), draft, draft.date, lookups);
+  return buildBody({ ...draft, ...patch });
+}
+
+test("partial refunds use the credited amount regardless of where the original sale appears", () => {
+  for (const text of [
+    "Grand Total 100.00\nRefund Total 15.00",
+    "Refund $15.00\nGrand Total $100.00",
+    "TOTAL 100.00\nPARTIAL REFUND:\n$15.00",
+    "Amount refunded 15.00\nTotal 100.00",
+  ]) expect(scannedBody(text)).toMatchObject({ body: { amount: 1500 } });
+  expect(parseReceipt("Grand Total 100.00\nRefund amount: unreadable").total).toBeUndefined();
+  expect(parseReceipt("PARTIALLY REFUNDED\nGrand Total 100.00").total).toBeUndefined();
+});
+
+test("refund status and numbered return headers trigger confirmation without matching policy text", () => {
+  for (const header of ["REFUNDED", "Return #123", "Refunded receipt", "CUSTOMER RETURN", "Returned"]) {
+    const text = header + "\nShop\nTOTAL $15.00";
+    expect(parseReceipt(text)).toMatchObject({ refund: true, merchant: "Shop" });
+    expect(scannedBody(text)).toMatchObject({ body: { amount: 1500 } });
+  }
+  expect(scannedBody("Shop\nTotal 40.00\nRefund amount: 0.00\nReturn policy: 30 days"))
+    .toMatchObject({ body: { amount: -4000 } });
+});
+
+test("tips count once and reconcile with the final payment in cents", () => {
+  for (const text of [
+    "Total 10.00\nTip 2.00\nTotal Paid 12.00",
+    "Total $10.00\nGratuity $2.00",
+    "Total 9.95\nTip 2.05\nAmount Paid 12.00",
+    "Tip 2.00\nTotal 12.00",
+    "Total 10.00\nTip 2.00\nGrand Total 12.00",
+    "Total 12.00\nTip 2.00\nTotal Paid 12.00",
+    "Total 12.00\nSuggested tip 2.00",
+  ]) expect(scannedBody(text)).toMatchObject({ body: { amount: -1200 } });
 });
