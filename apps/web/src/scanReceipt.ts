@@ -2,7 +2,7 @@ import { parseReceipt } from "./receipt";
 
 export async function scanReceipt(file: File, signal: AbortSignal) {
   signal.throwIfAborted();
-  const image = await createImageBitmap(file);
+  const image = await decodeUpright(file);
   const canvas = document.createElement("canvas");
   try {
     signal.throwIfAborted();
@@ -21,6 +21,17 @@ export async function scanReceipt(file: File, signal: AbortSignal) {
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(value => value ? resolve(value) : reject(new Error("Image encoding failed"))));
   return recognizeReceipt(new Uint8Array(await blob.arrayBuffer()), signal);
+}
+
+// Phone cameras often store portrait shots sideways with an EXIF rotation tag. Ask for it to be
+// applied; browsers that predate the "from-image" value reject it, so fall back to their default.
+export async function decodeUpright(file: Blob) {
+  try {
+    return await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+    return createImageBitmap(file);
+  }
 }
 
 // Tesseract.js 7's createWorker only exposes terminate() after initialization.

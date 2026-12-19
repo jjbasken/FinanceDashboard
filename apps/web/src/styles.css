@@ -2596,5 +2596,5 @@ fieldset .checkbox { margin: 6px 0; }
 
 .receipt-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .receipt-scan button { flex-shrink: 0; }
-/* Without a camera prompt, Scan receipt already opens the file picker. */
-@media not (pointer: coarse) { .receipt-scan .choose-photo { display: none; } }
+/* Hide only on mouse-only devices: any touch input may make Scan receipt open the camera. */
+@media not (any-pointer: coarse) { .receipt-scan .choose-photo { display: none; } }
