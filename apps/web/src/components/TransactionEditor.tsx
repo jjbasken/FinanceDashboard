@@ -1,13 +1,15 @@
+import { needsReceiptReview, receiptFields, updateReceiptOrigins, type Receipt, type ReceiptOrigins } from "../receipt";
 import { askConfirm } from "./Feedback";
 import { evaluateCents, formatCents, isAmountExpression, type Account, type Transaction } from "@fd/shared";
 import { useState } from "react";
 import { api } from "../api";
 import { useLedgerMutation } from "../ledger";
+import { ReceiptReview, ReceiptScan } from "./ReceiptScan";
 import { AmountInput } from "./AmountInput";
 import { Autocomplete } from "./Autocomplete";
 import { Dialog } from "./Dialog";
 import {
-  amountOf,
+  needsEntryAmount,
   blankDraft,
   buildBody,
   choosesBudget,
@@ -66,10 +68,14 @@ export function TransactionEditor(props: {
   );
   const [initial] = useState<Draft>(() => original ?? { ...blankDraft(props.initialDate), categoryId: props.initialCategory ?? null });
   const [d, setDraft] = useState<Draft>(initial);
+  const [review, setReview] = useState<{ receipt: Receipt; done: (status: string) => void } | null>(null);
+  const [scanned, setScanned] = useState(false);
+  const [origins, setOrigins] = useState<ReceiptOrigins>({});
   const [side, setSide] = useState<Side>(() => ((t ? t.amount > 0 : props.initialIncome) ? "deposit" : "payment"));
   const [transferMode, setTransferMode] = useState(() => !!(t?.payeeId && l.payeeById.get(t.payeeId)?.transferAccountId));
   const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<Draft>) => {
+  const set = (patch: Partial<Draft>, source: "manual" | "scan" = "manual") => {
+    setOrigins(previous => updateReceiptOrigins(previous, patch, source));
     setDraft(previous => ({ ...previous, ...patch }));
     setError(null);
   };
@@ -121,7 +127,7 @@ export function TransactionEditor(props: {
     const bad = amountError();
     if (bad) return setError(bad);
     if (transferMode && !l.payeeById.get(d.payeeId ?? -1)?.transferAccountId) return setError("Choose a destination account");
-    if (!original && amountOf(d) === 0 && !d.payeeName && !d.payeeId) return setError("Enter an amount");
+    if (!original && needsEntryAmount(d, scanned)) return setError("Enter an amount");
     const built = buildBody(d, original);
     if (built.error !== null) return setError(built.error);
     const done = { onSuccess: () => { props.onSaved?.(); props.onClose(); } };
@@ -150,7 +156,23 @@ export function TransactionEditor(props: {
       ? (l.categoryName.get(d.categoryId) ?? "")
       : "";
 
-  return (
+  function planReceipt(receipt: Receipt, reviewedAmount?: string) {
+    return receiptFields(receipt, d, initial.date, l, reviewedAmount, origins);
+  }
+
+  const preview = review && { ...d, ...planReceipt(review.receipt).patch };
+
+  function applyReceipt(receipt: Receipt, reviewedAmount?: string) {
+    const { patch, fields } = planReceipt(receipt, reviewedAmount);
+    if (!fields.length) return "No new details found. Check the photo or enter details manually.";
+    // Every applied scan sets the amount, so it also sets the direction.
+    flip(receipt.refund ? "deposit" : "payment");
+    setScanned(true);
+    set(patch, "scan");
+    return "Filled " + fields.join(", ") + ". Check all details before saving.";
+  }
+
+  return (<>
     <Dialog
       title={t ? "Edit transaction" : transferMode ? "Record transfer" : side === "deposit" ? "Record income" : "Add purchase"}
       submitLabel={t ? "Save changes" : transferMode ? "Save transfer" : side === "deposit" ? "Save income" : "Save purchase"}
@@ -161,6 +183,13 @@ export function TransactionEditor(props: {
       error={error ?? (create.error ?? update.error ?? remove.error)?.message}
     >
       <div className="txn-form">
+        {/* Stay available after a refund switches the form to Income, so a wrong photo can be rescanned. */}
+        {!t && !transferMode && (side === "payment" || scanned) && !pending && (
+          <ReceiptScan onRead={receipt => {
+            if (!needsReceiptReview(receipt, d, scanned)) return applyReceipt(receipt);
+            return new Promise<string>(done => setReview({ receipt, done }));
+          }} />
+        )}
         <div className="field-row txn-amount-row">
           <div className="field">
             <span>Amount</span>
@@ -196,13 +225,13 @@ export function TransactionEditor(props: {
             onSelect={(v) => {
               const patch: Partial<Draft> = { payeeId: v.id, payeeName: v.name };
               if (isBudgetTransfer(l, v.id)) Object.assign(patch, { categoryId: null, split: false, splits: [] });
-              else if (showCategory && !d.split && d.categoryId == null && v.id != null) {
+              else if (showCategory && !d.split && (origins.category === "scan" || (d.categoryId == null && v.id != null))) {
                 // Carry the payee's last category forward when none has been chosen yet.
-                patch.categoryId = l.payeeById.get(v.id)?.lastCategoryId ?? null;
+                patch.categoryId = v.id == null ? null : l.payeeById.get(v.id)?.lastCategoryId ?? null;
               }
               set(patch);
             }}
-            onClear={() => set({ payeeId: null, payeeName: "" })}
+            onClear={() => set({ payeeId: null, payeeName: "", ...(origins.category === "scan" && { categoryId: null }) })}
             placeholder={transferMode ? "Choose destination account" : "Who did you pay?"}
           />
         </div>
@@ -367,5 +396,12 @@ export function TransactionEditor(props: {
         )}
       </div>
     </Dialog>
-  );
+    {review && preview && <ReceiptReview receipt={review.receipt} current={sidedText(d, side)} income={side === "deposit"} split={d.split}
+      merchant={preview.payeeId == null ? preview.payeeName : payeeLabel(l.payeeById.get(preview.payeeId))}
+      date={preview.date}
+      category={!showCategory ? undefined : preview.split ? "Split" :
+        preview.categoryId == null ? "Uncategorized" : l.categoryName.get(preview.categoryId)}
+      onClose={() => { review.done("Receipt not applied. The transaction is unchanged."); setReview(null); }}
+      onApply={amount => { review.done(applyReceipt(review.receipt, amount)); setReview(null); }} />}
+  </>);
 }

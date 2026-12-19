@@ -62,6 +62,11 @@ export function amountOf(f: { payment: string; deposit: string }) {
   return dep - pay;
 }
 
+/** A scanned payee alone must not turn an unreadable total into a zero-value entry. */
+export function needsEntryAmount(d: Draft, scanned: boolean) {
+  return amountOf(d) === 0 && (scanned || (!d.payeeName && !d.payeeId));
+}
+
 export function blankDraft(date = today()): Draft {
   return {
     date,
