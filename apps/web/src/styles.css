@@ -2594,5 +2594,7 @@ fieldset .checkbox { margin: 6px 0; }
   .dialog { top: calc(var(--visual-top, 0px) + 12px); bottom: auto; margin: 0 auto; }
 }
 
-.receipt-scan { display: flex; align-items: center; gap: 12px; }
+.receipt-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .receipt-scan button { flex-shrink: 0; }
+/* Hide only on mouse-only devices: any touch input may make Scan receipt open the camera. */
+@media not (any-pointer: coarse) { .receipt-scan .choose-photo { display: none; } }

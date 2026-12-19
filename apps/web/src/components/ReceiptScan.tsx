@@ -6,7 +6,8 @@ import type { Receipt } from "../receipt";
 
 /** onRead returns the status to show, or a promise of it while a review dialog is open. */
 export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string | Promise<string> }) {
-  const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -43,22 +44,28 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string |
     }
   }
 
-  return <div className="receipt-scan">
-    {/* Picking a photo is not an edit; the dialog tracks changes from the draft once a scan applies. */}
-    <input ref={input} type="file" hidden accept="image/*" aria-label="Receipt photo"
+  // Picking a photo is not an edit; the dialog tracks changes from the draft once a scan applies.
+  const fileInput = (ref: typeof camera, label: string, capture?: "environment") =>
+    <input ref={ref} type="file" hidden accept="image/*" capture={capture} aria-label={label}
       onInput={e => e.stopPropagation()} onChange={e => {
-      e.stopPropagation();
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (file) void read(file);
-    }} />
+        e.stopPropagation();
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) void read(file);
+      }} />;
+
+  return <div className="receipt-scan">
+    {/* Phones open the rear camera for this one; desktops ignore capture and show a file picker. */}
+    {fileInput(camera, "Take receipt photo", "environment")}
+    {fileInput(library, "Choose receipt photo")}
     <button type="button" className="link-button" onClick={() => {
-      if (!busy) return input.current?.click();
+      if (!busy) return camera.current?.click();
       active.current?.abort();
       setBusy(false);
       setMessage("");
     }}>{busy ? "Cancel scan" : "Scan receipt"}</button>
-    <small className="muted" role="status">{message || "Take or choose a photo. It stays on this device."}</small>
+    {!busy && <button type="button" className="link-button choose-photo" onClick={() => library.current?.click()}>Choose photo</button>}
+    <small className="muted" role="status">{message || "Photograph the receipt, or choose a saved photo. It stays on this device."}</small>
   </div>;
 }
 
