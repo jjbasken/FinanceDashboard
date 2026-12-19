@@ -1,8 +1,10 @@
+import { receiptFields } from "../receipt";
 import { askConfirm } from "./Feedback";
 import { evaluateCents, formatCents, isAmountExpression, type Account, type Transaction } from "@fd/shared";
 import { useState } from "react";
 import { api } from "../api";
 import { useLedgerMutation } from "../ledger";
+import { ReceiptScan } from "./ReceiptScan";
 import { AmountInput } from "./AmountInput";
 import { Autocomplete } from "./Autocomplete";
 import { Dialog } from "./Dialog";
@@ -161,6 +163,14 @@ export function TransactionEditor(props: {
       error={error ?? (create.error ?? update.error ?? remove.error)?.message}
     >
       <div className="txn-form">
+        {!t && !transferMode && side === "payment" && !pending && (
+          <ReceiptScan onRead={receipt => {
+            const { patch, fields } = receiptFields(receipt, d, initial.date, l);
+            if (!fields.length) return "No new details found. Check the photo or enter details manually.";
+            set(patch);
+            return "Filled " + fields.join(", ") + ". Check all details before saving.";
+          }} />
+        )}
         <div className="field-row txn-amount-row">
           <div className="field">
             <span>Amount</span>

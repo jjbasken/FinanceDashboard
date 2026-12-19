@@ -17,6 +17,9 @@ test("responses carry security headers", async () => {
   const res = await app.request("/api/health");
   expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
+  expect(res.headers.get("content-security-policy")).not.toContain("wasm-unsafe-eval");
+  const worker = await app.request("/ocr/worker.min.js");
+  expect(worker.headers.get("content-security-policy")).toContain("script-src 'self' 'wasm-unsafe-eval'");
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");

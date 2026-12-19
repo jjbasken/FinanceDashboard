@@ -81,7 +81,8 @@ export function createApp({
     secureHeaders({
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        // Only the local receipt worker needs to compile WebAssembly.
+        scriptSrc: [c => c.req.path === "/ocr/worker.min.js" ? "'self' 'wasm-unsafe-eval'" : "'self'"],
         // React and the charts set style attributes.
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:"],
