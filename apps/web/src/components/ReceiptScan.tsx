@@ -1,4 +1,6 @@
-import { askConfirm } from "./Feedback";
+import { centsToInput, evaluateCents } from "@fd/shared";
+import { AmountInput } from "./AmountInput";
+import { Dialog } from "./Dialog";
 import { useEffect, useRef, useState } from "react";
 import type { Receipt } from "../receipt";
 
@@ -25,14 +27,6 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
     try {
       const { scanReceipt } = await import("../scanReceipt");
       const receipt = await scanReceipt(file, controller.signal);
-      clearTimeout(timeout);
-      if (controller.signal.aborted) return;
-      if (receipt.refund && !await askConfirm(
-        "This looks like a refund. Switch this transaction to Income and apply the receipt? Cancel to leave the form unchanged.",
-      )) {
-        if (!controller.signal.aborted) setMessage("Receipt skipped. No details changed.");
-        return;
-      }
       if (!controller.signal.aborted) setMessage(apply.current(receipt));
     } catch {
       if (!controller.signal.aborted) setMessage("Couldn’t read this image. Try a clear, upright photo or enter details manually.");
@@ -56,4 +50,39 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
     }}>{busy ? "Cancel scan" : "Scan receipt"}</button>
     <small className="muted" role="status">{message || "Take or choose a photo. It stays on this device."}</small>
   </div>;
+}
+
+export function ReceiptReview({ receipt, current, split, onApply, onClose }: {
+  receipt: Receipt;
+  current: string;
+  split: boolean;
+  onApply: (amount: string) => void;
+  onClose: () => void;
+}) {
+  // Never default an unreadable refund to the expense already in the draft.
+  const [amount, setAmount] = useState(receipt.total ?? "");
+  const [error, setError] = useState<string>();
+  function apply() {
+    const cents = evaluateCents(amount);
+    if (cents == null || cents <= 0 || !Number.isSafeInteger(cents)) {
+      setError("Enter a positive amount before applying the receipt.");
+      return;
+    }
+    onApply(centsToInput(cents));
+  }
+  return <Dialog title={receipt.refund ? "Review refund" : "Review receipt"}
+    submitLabel={receipt.refund ? "Apply as income" : "Apply as expense"}
+    onClose={onClose} onSubmit={apply} error={error} guardChanges={false}>
+    {receipt.refund && <p>This looks like a refund. Applying it switches the transaction to Income{split && " and reverses the split amounts"}.</p>}
+    {(receipt.merchant || receipt.date) && <p>Scanned details include {[receipt.merchant, receipt.date].filter(Boolean).join(" · ")}.</p>}
+    {current && <p>The current expense amount is <strong>{current}</strong>. Applying replaces it with the amount below.</p>}
+    {receipt.conflictingPayments
+      ? <p>The receipt lists different payments ({receipt.conflictingPayments.join(", ")}). Check the receipt and enter the correct total.</p>
+      : receipt.total ? <p>The scanned amount is <strong>{receipt.total}</strong>.</p>
+        : <p>The scan found no reliable total. Check the receipt and enter the amount.</p>}
+    <label className="field"><span>{receipt.refund ? "Refund amount" : "Expense amount"}</span>
+      <AmountInput data-autofocus value={amount} onChange={value => { setAmount(value); setError(undefined); }} />
+    </label>
+    <small className="muted">Cancel to leave the transaction unchanged.</small>
+  </Dialog>;
 }

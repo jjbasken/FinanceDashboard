@@ -1,10 +1,10 @@
-import { receiptFields } from "../receipt";
+import { needsReceiptReview, receiptFields, type Receipt } from "../receipt";
 import { askConfirm } from "./Feedback";
 import { evaluateCents, formatCents, isAmountExpression, type Account, type Transaction } from "@fd/shared";
 import { useState } from "react";
 import { api } from "../api";
 import { useLedgerMutation } from "../ledger";
-import { ReceiptScan } from "./ReceiptScan";
+import { ReceiptReview, ReceiptScan } from "./ReceiptScan";
 import { AmountInput } from "./AmountInput";
 import { Autocomplete } from "./Autocomplete";
 import { Dialog } from "./Dialog";
@@ -68,6 +68,7 @@ export function TransactionEditor(props: {
   );
   const [initial] = useState<Draft>(() => original ?? { ...blankDraft(props.initialDate), categoryId: props.initialCategory ?? null });
   const [d, setDraft] = useState<Draft>(initial);
+  const [review, setReview] = useState<Receipt | null>(null);
   const [scanned, setScanned] = useState(false);
   const [side, setSide] = useState<Side>(() => ((t ? t.amount > 0 : props.initialIncome) ? "deposit" : "payment"));
   const [transferMode, setTransferMode] = useState(() => !!(t?.payeeId && l.payeeById.get(t.payeeId)?.transferAccountId));
@@ -153,7 +154,16 @@ export function TransactionEditor(props: {
       ? (l.categoryName.get(d.categoryId) ?? "")
       : "";
 
-  return (
+  function applyReceipt(receipt: Receipt, reviewedAmount?: string) {
+    const { patch, fields } = receiptFields(receipt, d, initial.date, l, reviewedAmount);
+    if (!fields.length) return "No new details found. Check the photo or enter details manually.";
+    if (receipt.refund) flip("deposit");
+    setScanned(true);
+    set(patch);
+    return "Filled " + fields.join(", ") + ". Check all details before saving.";
+  }
+
+  return (<>
     <Dialog
       title={t ? "Edit transaction" : transferMode ? "Record transfer" : side === "deposit" ? "Record income" : "Add purchase"}
       submitLabel={t ? "Save changes" : transferMode ? "Save transfer" : side === "deposit" ? "Save income" : "Save purchase"}
@@ -166,14 +176,9 @@ export function TransactionEditor(props: {
       <div className="txn-form">
         {!t && !transferMode && side === "payment" && !pending && (
           <ReceiptScan onRead={receipt => {
-            const { patch, fields } = receiptFields(receipt, d, initial.date, l);
-            if (receipt.refund && d.deposit) return "Check the existing negative amount. Clear it before scanning a refund.";
-            if (receipt.refund) flip("deposit");
-            if (!fields.length && !receipt.refund) return "No new details found. Check the photo or enter details manually.";
-            setScanned(true);
-            set(patch);
-            if (!receipt.total && !d.payment && !d.deposit) return "Couldn’t read the total. Enter an amount before saving.";
-            return "Filled " + fields.join(", ") + ". Check all details before saving.";
+            if (!needsReceiptReview(receipt, d)) return applyReceipt(receipt);
+            setReview(receipt);
+            return "";
           }} />
         )}
         <div className="field-row txn-amount-row">
@@ -382,5 +387,8 @@ export function TransactionEditor(props: {
         )}
       </div>
     </Dialog>
-  );
+    {review && <ReceiptReview receipt={review} current={sidedText(d, side)} split={d.split}
+      onClose={() => setReview(null)}
+      onApply={amount => { applyReceipt(review, amount); setReview(null); }} />}
+  </>);
 }

@@ -6,6 +6,7 @@ export interface Receipt {
   date?: string;
   total?: string;
   refund?: boolean;
+  conflictingPayments?: string[];
 }
 
 function lineDate(line: string) {
@@ -34,6 +35,7 @@ function transactionDate(lines: string[], refund: boolean) {
   let inRefund = false;
   for (const line of lines) {
     if (/\b(exp|expires|expiration|valid thru)\b/i.test(line)) continue;
+    if (/\b(?:return|refund)\s+(?:by|policy|deadline)\b/i.test(line)) continue;
     const date = lineDate(line);
     if (refund) {
       if (/\b(original|purchase|sale)\b/i.test(line)) continue;
@@ -68,8 +70,14 @@ export function parseReceipt(text: string): Receipt {
   let conflictingPurchase = false;
   let partial = false;
   let tip: { cents: number; line: number } | undefined;
-  let paid: number | undefined;
+  const payments = new Set<number>();
   for (const [i, line] of lines.entries()) {
+    // A labeled transaction date can be the only indication of a refund.
+    // Avoid matching "return by" deadlines or general return policies.
+    if (/^(?:(?:refund|return) date|date (?:refunded|returned))\b/i.test(line)) {
+      receipt.refund = true;
+      continue;
+    }
     // Match transaction headers without treating a store's return policy as a refund.
     if (/^(?:(?:customer|merchandise|sale|credit|partial|partially)\s+)?(?:refund(?:ed)?|return(?:ed)?)(?:\s+(?:receipt|transaction|issued))?(?:\s*#\s*\d+)?[\s:*-]*$/i.test(line)) {
       receipt.refund = true;
@@ -108,7 +116,7 @@ export function parseReceipt(text: string): Receipt {
         receipt.refund = true;
         refunds.add(cents);
       } else if (kind.endsWith("paid")) {
-        if (!hasChange) paid = cents;
+        if (!hasChange) payments.add(cents);
       } else {
         const rank = final ? 3 : kind.endsWith("due") ? 1 : 2;
         if (!purchase || rank > purchase.rank) {
@@ -128,11 +136,16 @@ export function parseReceipt(text: string): Receipt {
   }
   const date = transactionDate(lines, !!receipt.refund);
   if (date) receipt.date = date;
+  const paid = payments.size === 1 ? [...payments][0] : undefined;
   let total = conflictingPurchase ? undefined : purchase?.cents ?? paid;
   if (receipt.refund) {
     // Never substitute the original sale for a missing partial refund.
     if (refunds.size === 1) total = [...refunds][0];
     else if (partial || refunds.size > 1) total = undefined;
+  } else if (payments.size > 1) {
+    // Multiple tenders cannot establish a total or confirm whether a tip was included.
+    receipt.conflictingPayments = [...payments].sort((a, b) => a - b).map(centsToInput);
+    total = undefined;
   } else if (total && purchase && tip && tip.line > purchase.line) {
     // A tip before the total is already included. A later tip can explain why
     // the final payment exceeds the printed check, unlike cash or split tender.
@@ -143,16 +156,27 @@ export function parseReceipt(text: string): Receipt {
   return receipt;
 }
 
-/** Apply suggestions only to fields still blank or at their original default. */
+export function needsReceiptReview(receipt: Receipt, draft: Draft) {
+  if (receipt.refund || receipt.conflictingPayments) return true;
+  if (!receipt.total) return !!(receipt.merchant || receipt.date);
+  return !!(draft.payment || draft.deposit);
+}
+
+/** Only a reviewed amount may replace an existing entry or switch its direction. */
 export function receiptFields(
   { merchant, date, total, refund }: Receipt,
   d: Draft,
   initialDate: string,
   l: Pick<Lookups, "account" | "payeeById">,
+  reviewedAmount?: string,
 ) {
   const patch: Partial<Draft> = {};
   const fields: string[] = [];
-  if (total && !d.payment && !d.deposit) {
+  if (reviewedAmount) {
+    patch.payment = refund ? "" : reviewedAmount;
+    patch.deposit = refund ? reviewedAmount : "";
+    fields.push("amount");
+  } else if (total && !d.payment && !d.deposit) {
     if (refund) patch.deposit = total;
     else patch.payment = total;
     fields.push("amount");

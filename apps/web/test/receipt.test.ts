@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseReceipt, receiptFields } from "../src/receipt";
+import { needsReceiptReview, parseReceipt, receiptFields } from "../src/receipt";
 import { blankDraft, buildBody, needsEntryAmount } from "../src/components/registerModel";
 import type { Account, Payee } from "@fd/shared";
 
@@ -154,4 +154,43 @@ test("refund dates take precedence over the original sale date", () => {
     "11/22/26\nREFUNDED\n12/18/26\nTotal 15.00",
   ]) expect(scannedBody(text)).toMatchObject({ body: { date: "2026-12-18", amount: 1500 } });
   expect(parseReceipt("Original purchase 11/22/26\nREFUND\nTotal 15.00").date).toBeUndefined();
+});
+
+test("a refund date by itself identifies the credit and overrides the original sale date", () => {
+  for (const label of ["Refund date:", "Return date:", "Date refunded:", "Refund date:\n"]) {
+    const text = "Shop\nOriginal purchase 11/22/26\n" + label + " 12/18/26\nTotal $15.00";
+    const receipt = parseReceipt(text);
+    expect(needsReceiptReview(receipt, blankDraft())).toBe(true);
+    expect(scannedBody(text)).toMatchObject({ body: { amount: 1500, date: "2026-12-18" } });
+  }
+  expect(parseReceipt("Shop\nReturn by 01/18/27\n12/18/26\nTotal 15.00"))
+    .toEqual({ merchant: "Shop", date: "2026-12-18", total: "15.00" });
+});
+
+test("conflicting payment amounts require a decision in either order", () => {
+  for (const text of ["Total Paid 20.00\nAmount Paid 10.00", "Amount Paid 10.00\nTotal Paid 20.00"]) {
+    const receipt = parseReceipt(text);
+    expect(receipt.total).toBeUndefined();
+    expect(receipt.conflictingPayments).toEqual(["10.00", "20.00"]);
+    const d = blankDraft();
+    expect(needsReceiptReview(receipt, d)).toBe(true);
+    const { patch } = receiptFields(receipt, d, d.date, lookups, "30.00");
+    expect(buildBody({ ...d, ...patch })).toMatchObject({ body: { amount: -3000 } });
+  }
+  expect(parseReceipt("Total Paid 20.00\nAmount Paid 20.00").total).toBe("20.00");
+});
+
+test("reviewed refunds replace the expense with the confirmed amount only", () => {
+  const d = { ...blankDraft(), payment: "100.00" };
+  for (const text of ["Grand Total 100.00\nPartially refunded $15.00", "Refund amount unreadable"]) {
+    const receipt = parseReceipt(text);
+    expect(needsReceiptReview(receipt, d)).toBe(true);
+    expect(receiptFields(receipt, d, d.date, lookups).patch).toEqual({});
+    const { patch } = receiptFields(receipt, d, d.date, lookups, "15.00");
+    expect(patch).toMatchObject({ payment: "", deposit: "15.00" });
+    expect(buildBody({ ...d, ...patch })).toMatchObject({ body: { amount: 1500 } });
+    expect(d.payment).toBe("100.00");
+  }
+  expect(needsReceiptReview(parseReceipt("Total 15.00"), d)).toBe(true);
+  expect(needsReceiptReview(parseReceipt("Total 15.00"), blankDraft())).toBe(false);
 });
