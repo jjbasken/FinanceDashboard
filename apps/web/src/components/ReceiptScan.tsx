@@ -52,10 +52,13 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string }
   </div>;
 }
 
-export function ReceiptReview({ receipt, current, split, onApply, onClose }: {
+export function ReceiptReview({ receipt, current, split, merchant, date, category, onApply, onClose }: {
   receipt: Receipt;
   current: string;
   split: boolean;
+  merchant: string;
+  date: string;
+  category?: string;
   onApply: (amount: string) => void;
   onClose: () => void;
 }) {
@@ -74,7 +77,15 @@ export function ReceiptReview({ receipt, current, split, onApply, onClose }: {
     submitLabel={receipt.refund ? "Apply as income" : "Apply as expense"}
     onClose={onClose} onSubmit={apply} error={error} guardChanges={false}>
     {receipt.refund && <p>This looks like a refund. Applying it switches the transaction to Income{split && " and reverses the split amounts"}.</p>}
-    {(receipt.merchant || receipt.date) && <p>Scanned details include {[receipt.merchant, receipt.date].filter(Boolean).join(" · ")}.</p>}
+    <div className="field">
+      <span>Transaction after applying</span>
+      <strong>{merchant || "No merchant"}</strong>
+      <div>{date || "No date"}{category && " · " + category}</div>
+    </div>
+    {receipt.merchant && receipt.merchant.toLowerCase() !== merchant.toLowerCase() &&
+      <small className="muted">Keeping your merchant entry. The scan read “{receipt.merchant}”.</small>}
+    {receipt.date && receipt.date !== date &&
+      <small className="muted">Keeping your date entry. The scan read {receipt.date}.</small>}
     {current && <p>The current expense amount is <strong>{current}</strong>. Applying replaces it with the amount below.</p>}
     {receipt.conflictingPayments
       ? <p>The receipt lists different payments ({receipt.conflictingPayments.join(", ")}). Check the receipt and enter the correct total.</p>

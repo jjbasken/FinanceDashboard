@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { needsReceiptReview, parseReceipt, receiptFields } from "../src/receipt";
+import { needsReceiptReview, parseReceipt, receiptFields, updateReceiptOrigins } from "../src/receipt";
 import { blankDraft, buildBody, needsEntryAmount } from "../src/components/registerModel";
 import type { Account, Payee } from "@fd/shared";
 
@@ -193,4 +193,52 @@ test("reviewed refunds replace the expense with the confirmed amount only", () =
   }
   expect(needsReceiptReview(parseReceipt("Total 15.00"), d)).toBe(true);
   expect(needsReceiptReview(parseReceipt("Total 15.00"), blankDraft())).toBe(false);
+});
+
+function firstScan() {
+  const initial = blankDraft("2026-12-19");
+  const stores = { ...lookups, payeeById: new Map([
+    [1, { id: 1, name: "Shop A", lastCategoryId: 10 } as Payee],
+    [2, { id: 2, name: "Shop B", lastCategoryId: 20 } as Payee],
+  ]) };
+  const receipt = parseReceipt("Shop A\n11/21/26\nTotal 100.00");
+  const { patch } = receiptFields(receipt, initial, initial.date, stores);
+  const origins = updateReceiptOrigins({}, patch, "scan");
+  return { initial, stores, draft: { ...initial, ...patch }, origins };
+}
+
+test("a second receipt previews and saves the new merchant, date, category and refund", () => {
+  const { initial, stores, draft, origins } = firstScan();
+  const refund = parseReceipt("Shop B\n12/18/26\nRefund total 15.00");
+  const preview = receiptFields(refund, draft, initial.date, stores, undefined, origins);
+  expect(preview.patch).toMatchObject({ payeeId: 2, payeeName: "Shop B", date: "2026-12-18", categoryId: 20 });
+  expect(draft).toMatchObject({ payeeId: 1, payment: "100.00", date: "2026-11-21", categoryId: 10 });
+  const { patch } = receiptFields(refund, draft, initial.date, stores, "15.00", origins);
+  expect(buildBody({ ...draft, ...patch })).toMatchObject({
+    body: { amount: 1500, payeeId: 2, date: "2026-12-18", categoryId: 20 },
+  });
+});
+
+test("rescanning clears stale suggestions when the new receipt lacks those details", () => {
+  const { initial, stores, draft, origins } = firstScan();
+  const receipt = parseReceipt("Total 12.00");
+  expect(needsReceiptReview(receipt, { ...draft, payment: "" }, true)).toBe(true);
+  const { patch } = receiptFields(receipt, draft, initial.date, stores, "12.00", origins);
+  expect({ ...draft, ...patch }).toMatchObject({
+    payeeId: null, payeeName: "", categoryId: null, date: initial.date, payment: "12.00",
+  });
+});
+
+test("manual corrections survive rescans even if they match a previous value or default", () => {
+  const { initial, stores, draft, origins } = firstScan();
+  const corrections = { categoryId: null, date: initial.date, payeeId: 1, payeeName: "Shop A" };
+  const edited = { ...draft, ...corrections };
+  const manual = updateReceiptOrigins(origins, corrections, "manual");
+  const second = parseReceipt("Shop B\n12/18/26\nTotal 15.00");
+  const { patch } = receiptFields(second, edited, initial.date, stores, "15.00", manual);
+  expect({ ...edited, ...patch }).toMatchObject({ ...corrections, payment: "15.00" });
+
+  const keepCategory = updateReceiptOrigins(origins, { categoryId: 33 }, "manual");
+  const mixed = receiptFields(second, { ...draft, categoryId: 33 }, initial.date, stores, "15.00", keepCategory);
+  expect({ ...draft, categoryId: 33, ...mixed.patch }).toMatchObject({ payeeId: 2, categoryId: 33, date: "2026-12-18" });
 });

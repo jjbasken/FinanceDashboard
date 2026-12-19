@@ -1,4 +1,4 @@
-import { needsReceiptReview, receiptFields, type Receipt } from "../receipt";
+import { needsReceiptReview, receiptFields, updateReceiptOrigins, type Receipt, type ReceiptOrigins } from "../receipt";
 import { askConfirm } from "./Feedback";
 import { evaluateCents, formatCents, isAmountExpression, type Account, type Transaction } from "@fd/shared";
 import { useState } from "react";
@@ -70,10 +70,12 @@ export function TransactionEditor(props: {
   const [d, setDraft] = useState<Draft>(initial);
   const [review, setReview] = useState<Receipt | null>(null);
   const [scanned, setScanned] = useState(false);
+  const [origins, setOrigins] = useState<ReceiptOrigins>({});
   const [side, setSide] = useState<Side>(() => ((t ? t.amount > 0 : props.initialIncome) ? "deposit" : "payment"));
   const [transferMode, setTransferMode] = useState(() => !!(t?.payeeId && l.payeeById.get(t.payeeId)?.transferAccountId));
   const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<Draft>) => {
+  const set = (patch: Partial<Draft>, source: "manual" | "scan" = "manual") => {
+    setOrigins(previous => updateReceiptOrigins(previous, patch, source));
     setDraft(previous => ({ ...previous, ...patch }));
     setError(null);
   };
@@ -154,12 +156,18 @@ export function TransactionEditor(props: {
       ? (l.categoryName.get(d.categoryId) ?? "")
       : "";
 
+  function planReceipt(receipt: Receipt, reviewedAmount?: string) {
+    return receiptFields(receipt, d, initial.date, l, reviewedAmount, origins);
+  }
+
+  const preview = review && { ...d, ...planReceipt(review).patch };
+
   function applyReceipt(receipt: Receipt, reviewedAmount?: string) {
-    const { patch, fields } = receiptFields(receipt, d, initial.date, l, reviewedAmount);
+    const { patch, fields } = planReceipt(receipt, reviewedAmount);
     if (!fields.length) return "No new details found. Check the photo or enter details manually.";
     if (receipt.refund) flip("deposit");
     setScanned(true);
-    set(patch);
+    set(patch, "scan");
     return "Filled " + fields.join(", ") + ". Check all details before saving.";
   }
 
@@ -176,7 +184,7 @@ export function TransactionEditor(props: {
       <div className="txn-form">
         {!t && !transferMode && side === "payment" && !pending && (
           <ReceiptScan onRead={receipt => {
-            if (!needsReceiptReview(receipt, d)) return applyReceipt(receipt);
+            if (!needsReceiptReview(receipt, d, scanned)) return applyReceipt(receipt);
             setReview(receipt);
             return "";
           }} />
@@ -216,13 +224,13 @@ export function TransactionEditor(props: {
             onSelect={(v) => {
               const patch: Partial<Draft> = { payeeId: v.id, payeeName: v.name };
               if (isBudgetTransfer(l, v.id)) Object.assign(patch, { categoryId: null, split: false, splits: [] });
-              else if (showCategory && !d.split && d.categoryId == null && v.id != null) {
+              else if (showCategory && !d.split && (origins.category === "scan" || (d.categoryId == null && v.id != null))) {
                 // Carry the payee's last category forward when none has been chosen yet.
-                patch.categoryId = l.payeeById.get(v.id)?.lastCategoryId ?? null;
+                patch.categoryId = v.id == null ? null : l.payeeById.get(v.id)?.lastCategoryId ?? null;
               }
               set(patch);
             }}
-            onClear={() => set({ payeeId: null, payeeName: "" })}
+            onClear={() => set({ payeeId: null, payeeName: "", ...(origins.category === "scan" && { categoryId: null }) })}
             placeholder={transferMode ? "Choose destination account" : "Who did you pay?"}
           />
         </div>
@@ -387,7 +395,11 @@ export function TransactionEditor(props: {
         )}
       </div>
     </Dialog>
-    {review && <ReceiptReview receipt={review} current={sidedText(d, side)} split={d.split}
+    {review && preview && <ReceiptReview receipt={review} current={sidedText(d, side)} split={d.split}
+      merchant={preview.payeeId == null ? preview.payeeName : payeeLabel(l.payeeById.get(preview.payeeId))}
+      date={preview.date}
+      category={!showCategory ? undefined : preview.split ? "Split" :
+        preview.categoryId == null ? "Uncategorized" : l.categoryName.get(preview.categoryId)}
       onClose={() => setReview(null)}
       onApply={amount => { applyReceipt(review, amount); setReview(null); }} />}
   </>);

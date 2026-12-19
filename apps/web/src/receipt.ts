@@ -156,10 +156,23 @@ export function parseReceipt(text: string): Receipt {
   return receipt;
 }
 
-export function needsReceiptReview(receipt: Receipt, draft: Draft) {
+export function needsReceiptReview(receipt: Receipt, draft: Draft, rescan = false) {
   if (receipt.refund || receipt.conflictingPayments) return true;
   if (!receipt.total) return !!(receipt.merchant || receipt.date);
-  return !!(draft.payment || draft.deposit);
+  return rescan || !!(draft.payment || draft.deposit);
+}
+
+// Track edits explicitly: choosing the original date or clearing a category
+// is still a manual decision, even when the value equals a form default.
+export type ReceiptOrigins = Partial<Record<"merchant" | "category" | "date", "scan" | "manual">>;
+
+export function updateReceiptOrigins(previous: ReceiptOrigins, patch: Partial<Draft>, source: "scan" | "manual") {
+  if (!("payeeId" in patch || "payeeName" in patch || "categoryId" in patch || "date" in patch)) return previous;
+  const next = { ...previous };
+  if ("payeeName" in patch || "payeeId" in patch) next.merchant = source;
+  if ("categoryId" in patch) next.category = source;
+  if ("date" in patch) next.date = source;
+  return next;
 }
 
 /** Only a reviewed amount may replace an existing entry or switch its direction. */
@@ -169,6 +182,7 @@ export function receiptFields(
   initialDate: string,
   l: Pick<Lookups, "account" | "payeeById">,
   reviewedAmount?: string,
+  origins: ReceiptOrigins = {},
 ) {
   const patch: Partial<Draft> = {};
   const fields: string[] = [];
@@ -181,18 +195,30 @@ export function receiptFields(
     else patch.payment = total;
     fields.push("amount");
   }
-  if (merchant && !d.payeeName && d.payeeId == null) {
+  // Discard prior scan suggestions even when the new photo lacks that field.
+  // A category suggested for the old merchant must not follow the new one.
+  if (origins.merchant === "scan") {
+    patch.payeeId = null;
+    patch.payeeName = "";
+  }
+  if (origins.category === "scan") patch.categoryId = null;
+  if (origins.date === "scan") patch.date = initialDate;
+
+  const canFillMerchant = origins.merchant === "scan" ||
+    (!origins.merchant && !d.payeeName && d.payeeId == null);
+  if (merchant && canFillMerchant) {
     const match = [...l.payeeById.values()].find(p =>
       !p.transferAccountId && p.name.toLowerCase() === merchant.toLowerCase());
     patch.payeeName = match?.name ?? merchant;
     patch.payeeId = match?.id ?? null;
     fields.push("merchant");
-    if (l.account.onBudget && !d.split && d.categoryId == null && match?.lastCategoryId != null) {
+    const canFillCategory = origins.category === "scan" || (!origins.category && d.categoryId == null);
+    if (l.account.onBudget && !d.split && canFillCategory && match?.lastCategoryId != null) {
       patch.categoryId = match.lastCategoryId;
       fields.push("category");
     }
   }
-  if (date && (!d.date || d.date === initialDate)) {
+  if (date && (origins.date === "scan" || (!origins.date && (!d.date || d.date === initialDate)))) {
     patch.date = date;
     fields.push("date");
   }
