@@ -20,8 +20,12 @@ test("canceling the receipt picker keeps the purchase open, but canceling the di
   browser.document.body.append(container);
   const root = createRoot(container as unknown as HTMLElement);
   let closes = 0;
-  Object.assign(globalThis, { window: browser, IS_REACT_ACT_ENVIRONMENT: true });
+  const globals = { window: browser, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   try {
+    for (const [key, value] of Object.entries(globals)) {
+      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    }
     act(() => root.render(
       <Dialog title="Add purchase" submitLabel="Save purchase" onSubmit={() => {}} onClose={() => closes++}>
         <ReceiptScan onRead={() => ""} />
@@ -34,9 +38,14 @@ test("canceling the receipt picker keeps the purchase open, but canceling the di
     container.querySelector("dialog")!.dispatchEvent(new browser.Event("cancel", { cancelable: true }));
     expect(closes).toBe(1);
   } finally {
-    act(() => root.unmount());
-    Reflect.deleteProperty(globalThis, "window");
-    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-    browser.close();
+    try {
+      act(() => root.unmount());
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+      browser.close();
+    }
   }
 });
