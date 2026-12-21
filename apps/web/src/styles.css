@@ -2595,7 +2595,7 @@ fieldset .checkbox { margin: 6px 0; }
 }
 
 .receipt-scan { display: grid; gap: 6px; }
-.receipt-scan-button { width: 100%; min-height: 42px; border-style: dashed; border-color: var(--accent); color: var(--accent); }
+.receipt-scan-button { width: 100%; min-height: 44px; border-style: dashed; border-color: var(--accent); color: var(--accent); }
 .receipt-scan-button[data-busy="true"] { border-style: solid; color: var(--text); }
 .receipt-scan-spinner {
   width: 16px; height: 16px; border-radius: 50%;
