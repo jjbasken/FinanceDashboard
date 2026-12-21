@@ -7,7 +7,6 @@ import type { Receipt } from "../receipt";
 /** onRead returns the status to show, or a promise of it while a review dialog is open. */
 export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string | Promise<string> }) {
   const camera = useRef<HTMLInputElement>(null);
-  const library = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,27 +44,30 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string |
   }
 
   // Picking a photo is not an edit; the dialog tracks changes from the draft once a scan applies.
-  const fileInput = (ref: typeof camera, label: string, capture?: "environment") =>
-    <input ref={ref} type="file" hidden accept="image/*" capture={capture} aria-label={label}
+  return <div className="receipt-scan">
+    {/* Phones open the rear camera; desktops ignore capture and show a file picker. */}
+    <input ref={camera} type="file" hidden accept="image/*" capture="environment" aria-label="Take receipt photo"
       onInput={e => e.stopPropagation()} onChange={e => {
         e.stopPropagation();
         const file = e.target.files?.[0];
         e.target.value = "";
         if (file) void read(file);
-      }} />;
-
-  return <div className="receipt-scan">
-    {/* Phones open the rear camera for this one; desktops ignore capture and show a file picker. */}
-    {fileInput(camera, "Take receipt photo", "environment")}
-    {fileInput(library, "Choose receipt photo")}
-    <button type="button" className="link-button" onClick={() => {
+      }} />
+    <button type="button" className="btn receipt-scan-button" aria-busy={busy} onClick={() => {
       if (!busy) return camera.current?.click();
       active.current?.abort();
       setBusy(false);
       setMessage("");
-    }}>{busy ? "Cancel scan" : "Scan receipt"}</button>
-    {!busy && <button type="button" className="link-button choose-photo" onClick={() => library.current?.click()}>Choose photo</button>}
-    <small className="muted" role="status">{message || "Photograph the receipt, or choose a saved photo. It stays on this device."}</small>
+    }}>
+      {busy
+        ? <span className="receipt-scan-spinner" aria-hidden />
+        : <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </svg>}
+      {busy ? "Cancel scan" : "Scan receipt"}
+    </button>
+    <small className="muted" role="status">{message || "Photograph the receipt to fill in the details. The photo stays on this device."}</small>
   </div>;
 }
 
