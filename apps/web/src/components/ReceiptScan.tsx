@@ -45,7 +45,7 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string |
 
   // Picking a photo is not an edit; the dialog tracks changes from the draft once a scan applies.
   return <div className="receipt-scan">
-    {/* Phones open the rear camera; desktops ignore capture and show a file picker. */}
+    {/* Request the rear camera. The browser controls the picker. */}
     <input ref={camera} type="file" hidden accept="image/*" capture="environment" aria-label="Take receipt photo"
       onInput={e => e.stopPropagation()} onChange={e => {
         e.stopPropagation();
@@ -53,7 +53,7 @@ export function ReceiptScan({ onRead }: { onRead: (receipt: Receipt) => string |
         e.target.value = "";
         if (file) void read(file);
       }} />
-    <button type="button" className="btn receipt-scan-button" aria-busy={busy} onClick={() => {
+    <button type="button" className="btn receipt-scan-button" data-busy={busy} onClick={() => {
       if (!busy) return camera.current?.click();
       active.current?.abort();
       setBusy(false);

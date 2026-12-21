@@ -29,7 +29,12 @@ export function Dialog(props: {
   function submit(e: FormEvent) { e.preventDefault(); if (!props.pending && !discard) props.onSubmit(); }
   const confirming = discard;
   return <dialog aria-labelledby={titleId} ref={ref} className={props.wide ? "dialog wide" : "dialog"}
-    onCancel={e => { e.preventDefault(); close(); }}>
+    onCancel={e => {
+      // Canceling a file picker also bubbles a cancel event through the dialog.
+      if (e.target !== e.currentTarget) return;
+      e.preventDefault();
+      close();
+    }}>
     <form onSubmit={submit} onChange={() => setChanged(true)} onInput={() => setChanged(true)}>
       <h2 id={titleId}>{props.title}</h2>
       {confirming && <section className="draft-warning" role="alert">
