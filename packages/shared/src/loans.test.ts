@@ -8,7 +8,7 @@ describe("rates", () => {
     expect(parseRate("0")).toBe(0);
     expect(parseRate(".5")).toBe(5000);
     expect(parseRate("100")).toBe(1_000_000);
-    for (const bad of ["", ".", "%", "-1", "abc", "6.12345", "100.1", "6,5"]) expect(parseRate(bad)).toBeNull();
+    for (const bad of ["", ".", "%", "-1", "abc", "6.12345", "100.1", "6,5", "6%%", `6${" ".repeat(100_000)}x`]) expect(parseRate(bad)).toBeNull();
     expect(rateToInput(61250)).toBe("6.125");
   });
 });

@@ -14,7 +14,9 @@ const MAX_ROUNDING_LEFTOVER = 0.25;
 
 /** Parse a yearly rate typed as a percentage ("6.125", "6.125%") into millionths, or null. */
 export function parseRate(input: string): number | null {
-  const m = /^(\d{1,3})?(?:\.(\d{0,4}))?$/.exec(input.trim().replace(/\s*%$/, ""));
+  const typed = input.trim();
+  const text = typed.endsWith("%") ? typed.slice(0, -1).trimEnd() : typed;
+  const m = /^(\d{1,3})?(?:\.(\d{0,4}))?$/.exec(text);
   if (!m || (!m[1] && !m[2])) return null;
   const rate = Number(m[1] ?? 0) * 10_000 + Number((m[2] ?? "").padEnd(4, "0"));
   return rate <= RATE_SCALE ? rate : null;
