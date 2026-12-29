@@ -17,6 +17,7 @@ import { QuickEntry } from "../components/QuickEntry";
 import { Dialog } from "../components/Dialog";
 import { HoldingsTable, InvestmentTxnTable, useSecurityColors, VestingTable } from "../components/HoldingsTables";
 import { InvestmentTxnDialog, SecurityDialog } from "../components/InvestmentDialogs";
+import { LoanPayoff } from "../components/LoanPayoff";
 import { MobileRegister } from "../components/MobileRegister";
 import { AmountInput } from "../components/AmountInput";
 import { Register } from "../components/Register";
@@ -329,6 +330,10 @@ export function AccountPage() {
   const showHoldings = invests && params.get("view") !== "register";
   const setView = (view: "holdings" | "register") =>
     setParams(view === "register" ? { view } : {}, { replace: true });
+  // Loans open on their register, with the payoff calculator a click away.
+  const isLoan = account?.type === "loan" && !invests;
+  const showPayoff = isLoan && params.get("view") === "payoff";
+  const showRegister = !showHoldings && !showPayoff;
 
   const error = accounts.error ?? payees.error ?? categories.error ?? register.error;
   const ready = account && payees.data && categories.data && register.data;
@@ -383,7 +388,25 @@ export function AccountPage() {
             </button>
           </div>
         )}
-        {!showHoldings && (
+        {isLoan && (
+          <div className="segmented" role="group" aria-label="View">
+            <button
+              className={showPayoff ? undefined : "active"}
+              aria-pressed={!showPayoff}
+              onClick={async () => setParams({}, { replace: true })}
+            >
+              Register
+            </button>
+            <button
+              className={showPayoff ? "active" : undefined}
+              aria-pressed={showPayoff}
+              onClick={async () => setParams({ view: "payoff" }, { replace: true })}
+            >
+              Payoff
+            </button>
+          </div>
+        )}
+        {showRegister && (
           <input
             type="search"
             placeholder="Search transactions"
@@ -393,26 +416,28 @@ export function AccountPage() {
           />
         )}
         <span className="spacer" />
-        {account && !showHoldings && !adding && !phone && (
+        {account && showRegister && !adding && !phone && (
           <button className="btn btn-primary" onClick={async () => setAdding(true)}>
             Keyboard entry
           </button>
         )}
-        {account && !account.budgetOnly && !showHoldings && !reconciling && (
+        {account && !account.budgetOnly && showRegister && !reconciling && (
           <button className="btn" onClick={async () => setReconciling(true)}>
             Reconcile
           </button>
         )}
-        {account && !showHoldings && <button className="btn btn-primary" onClick={async () => setQuickEntry(true)}>+ Add purchase</button>}
+        {account && showRegister && <button className="btn btn-primary" onClick={async () => setQuickEntry(true)}>+ Add purchase</button>}
         {account && !account.budgetOnly && <AccountMenu account={account} />}
       </div>
-      {account && reconciling && !showHoldings && (
+      {account && reconciling && showRegister && (
         <ReconcileBar account={account} onDone={() => setReconciling(false)} />
       )}
       {quickEntry && account && <QuickEntry accountId={account.id} onClose={() => setQuickEntry(false)} />}
       {error && <p className="error-text page-error">{error.message}</p>}
       {showHoldings ? (
         <AccountInvestments key={account!.id} account={account!} accounts={accounts.data!} />
+      ) : showPayoff && register.data ? (
+        <LoanPayoff key={account!.id} account={account!} transactions={register.data} />
       ) : ready && phone ? (
         <MobileRegister
           account={account}

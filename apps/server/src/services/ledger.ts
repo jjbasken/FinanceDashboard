@@ -167,6 +167,9 @@ export function listAccounts(db: DbOrTx, viewer: Actor, today = localDate(), inc
       folderId: accounts.folderId,
       ownerId: accounts.ownerId,
       budgetOnly: accounts.budgetOnly,
+      loanRate: accounts.loanRate,
+      loanPayment: accounts.loanPayment,
+      loanCurrentPayment: accounts.loanCurrentPayment,
       transferPayeeId: payees.id,
     })
     .from(accounts)
@@ -268,6 +271,12 @@ export function updateAccount(db: DbOrTx, actor: Actor, id: number, input: Updat
   const { private: makePrivate, ...changes } = input;
   const account = visibleAccount(db, actor, id);
   assertNotBudgetOnly(account);
+  const loanTerms = [changes.loanRate, changes.loanPayment, changes.loanCurrentPayment];
+  if ((changes.type ?? account.type) !== "loan") {
+    if (loanTerms.some((v) => v != null)) throw badRequest("Only a loan account can have a rate and payments");
+    // Don't keep a former loan's terms around to reappear if it's ever changed back.
+    Object.assign(changes, { loanRate: null, loanPayment: null, loanCurrentPayment: null });
+  }
   let ownerId = account.ownerId;
   if (makePrivate === true && account.ownerId === null) {
     // Hiding a family account from everyone else is only for the member who added it.

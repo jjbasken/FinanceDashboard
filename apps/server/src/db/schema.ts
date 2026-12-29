@@ -123,6 +123,12 @@ export const accounts = sqliteTable(
      * money the app doesn't track. Hidden from account lists, and its balance means nothing.
      */
     budgetOnly: flag("budget_only"),
+    /** Loans only: yearly interest rate in millionths (6.125% is 61250). */
+    loanRate: integer("loan_rate"),
+    /** Loans only: required monthly principal and interest, in cents. */
+    loanPayment: integer("loan_payment"),
+    /** Loans only: what's actually paid each month, in cents. Null works it out from the register. */
+    loanCurrentPayment: integer("loan_current_payment"),
     gnucashGuid: text("gnucash_guid"),
     /** Set when an import created this row, so the import can be undone. */
     importBatchId: integer("import_batch_id").references((): AnySQLiteColumn => importBatches.id, {
