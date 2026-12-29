@@ -41,6 +41,11 @@ describe("projectPayoff", () => {
     expect(p).toMatchObject({ months: 3, interest: 1_000 + 510 + 15 });
   });
 
+  test("a standard loan that's partly paid down finishes on time too", () => {
+    expect(projectPayoff({ owed: 16_027_385, rate: 58_750, payment: 124_400 })!.months).toBe(204);
+    expect(projectPayoff({ owed: 295_446, rate: 90_000, payment: 34_068 })!.months).toBe(9);
+  });
+
   test("paying more each month, or once, saves time and interest", () => {
     const loan = { owed: 30_000_000, rate: 60_000 };
     const base = projectPayoff({ ...loan, payment: 179_865 })!;
@@ -153,6 +158,14 @@ describe("estimateLoanPayment", () => {
     const expected = { payment: 10_200_000, interestMissing: false };
     expect(estimateLoanPayment(rows, 60_000, today)).toEqual(expected);
     expect(estimateLoanPayment([...rows].reverse(), 60_000, today)).toEqual(expected);
+  });
+
+  test("whole payments are flagged despite one split month or one fee", () => {
+    const whole = [row("2026-10-01", 20_000, -480_000), row("2026-11-01", 20_000, -460_000)];
+    const split = row("2026-09-01", 17_500, -500_000, true);
+    expect(estimateLoanPayment([split, ...whole], 60_000, today)!.interestMissing).toBe(true);
+    const fee = [row("2026-09-01", 20_000, -500_000), ...whole, row("2026-11-20", -2_500, -462_500)];
+    expect(estimateLoanPayment(fee, 60_000, today)!.interestMissing).toBe(true);
   });
 
   test("with two months, a one-off extra in one of them is left out", () => {

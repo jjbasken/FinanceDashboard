@@ -7,6 +7,8 @@ export const RATE_SCALE = 1_000_000;
 /** Longest payoff worth showing. Anything slower counts as never paying off. */
 export const MAX_PAYOFF_MONTHS = 1200;
 
+/** A balance under this share of the payment is always collected with the final payment. */
+const FINAL_LEFTOVER = 0.02;
 /** The most, as a share of the payment, that rounding can leave to collect with the final payment. */
 const MAX_ROUNDING_LEFTOVER = 0.25;
 
@@ -50,8 +52,10 @@ export function projectPayoff(loan: { owed: number; rate: number; payment: numbe
     balance = Math.max(0, balance + charge - loan.payment);
     // The payment and each month's interest are rounded to a cent, and that error grows with
     // interest to a few dollars. Lenders collect it with the final payment instead of adding a month.
+    // FINAL_LEFTOVER covers the error already in the balance of a loan that's partly paid down.
     rounding = rounding * (1 + loan.rate / (12 * RATE_SCALE)) + 1;
-    if (balance <= Math.min(rounding, loan.payment * MAX_ROUNDING_LEFTOVER)) balance = 0;
+    const leftover = Math.min(rounding, loan.payment * MAX_ROUNDING_LEFTOVER);
+    if (balance <= Math.max(leftover, loan.payment * FINAL_LEFTOVER)) balance = 0;
     balances.push(balance);
   }
   return { months: balances.length - 1, interest, balances };
@@ -121,7 +125,8 @@ export function estimateLoanPayment(rows: LoanRow[], rate: number, today: string
   // With two months, the lower one: the other may include a one-off extra.
   const payment = totals[(totals.length - 1) >> 1]!;
 
-  // Whole payments alongside splits are extra principal, which is fine as it is.
-  const anySplit = months.some((m) => byMonth.get(m)!.some((r) => r.fromSplit));
-  return { payment, interestMissing: rate > 0 && !anySplit && !months.some(chargesInterest) };
+  // Judge across the months, so one extra principal payment or one fee doesn't decide it.
+  const share = (test: (month: string) => boolean) => months.filter(test).length / months.length;
+  const wholePayments = share((m) => !byMonth.get(m)!.some((r) => r.fromSplit)) > 0.5;
+  return { payment, interestMissing: rate > 0 && wholePayments && share(chargesInterest) < 0.5 };
 }
