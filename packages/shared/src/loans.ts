@@ -4,7 +4,7 @@ import type { Transaction } from "./ledger";
 /** Loan rates are stored as integer millionths, so 6.125% is 61250. */
 export const RATE_SCALE = 1_000_000;
 
-/** Longest payoff worth showing. Anything slower counts as never paying off. */
+/** Longest payoff worked out; a slower one is "too-long". */
 export const MAX_PAYOFF_MONTHS = 1200;
 
 /** A balance under this share of the payment is always collected with the final payment. */
@@ -33,34 +33,45 @@ export interface Payoff {
   months: number;
   /** Interest paid from today until payoff, in cents. */
   interest: number;
+  /**
+   * The last monthly payment, in cents. Usually less than the others, but a small leftover that
+   * would otherwise need another month is added to it.
+   */
+  finalPayment: number;
   /** What's owed today (after any extra payment), then after each monthly payment, in cents. */
   balances: number[];
 }
 
+/** Why there's no payoff: the payment doesn't cover the interest, or it takes over MAX_PAYOFF_MONTHS. */
+export type NoPayoff = "never" | "too-long";
+
 /**
  * Pay a fixed-rate loan down from what's owed today. An extra payment comes off the balance right
- * away; after that, each month adds interest and then takes the payment. Null when the payment
- * never pays the loan off (or takes more than MAX_PAYOFF_MONTHS).
+ * away; after that, each month adds interest and then takes the payment.
  */
-export function projectPayoff(loan: { owed: number; rate: number; payment: number; extra?: number }): Payoff | null {
+export function projectPayoff(loan: { owed: number; rate: number; payment: number; extra?: number }): Payoff | NoPayoff {
   let balance = Math.max(0, loan.owed - Math.max(0, loan.extra ?? 0));
   const balances = [balance];
   let interest = 0;
+  let finalPayment = 0;
   let rounding = 0;
   while (balance > 0) {
     const charge = monthlyInterest(balance, loan.rate);
-    if (loan.payment <= charge || balances.length > MAX_PAYOFF_MONTHS) return null;
+    if (loan.payment <= charge) return "never";
+    if (balances.length > MAX_PAYOFF_MONTHS) return "too-long";
     interest += charge;
-    balance = Math.max(0, balance + charge - loan.payment);
+    const due = balance + charge;
+    balance = Math.max(0, due - loan.payment);
     // The payment and each month's interest are rounded to a cent, and that error grows with
     // interest to a few dollars. Lenders collect it with the final payment instead of adding a month.
     // FINAL_LEFTOVER covers the error already in the balance of a loan that's partly paid down.
     rounding = rounding * (1 + loan.rate / (12 * RATE_SCALE)) + 1;
     const leftover = Math.min(rounding, loan.payment * MAX_ROUNDING_LEFTOVER);
     if (balance <= Math.max(leftover, loan.payment * FINAL_LEFTOVER)) balance = 0;
+    if (balance === 0) finalPayment = due;
     balances.push(balance);
   }
-  return { months: balances.length - 1, interest, balances };
+  return { months: balances.length - 1, interest, finalPayment, balances };
 }
 
 /** "4 years 2 months", "1 month", "0 months". */

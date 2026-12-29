@@ -50,6 +50,16 @@ describe("loan terms", () => {
     expect((await c.patch(`/api/accounts/${checking.id}`, { loanRate: 50_000 })).status).toBe(400);
   });
 
+  test("changing a loan to another type clears its terms, and changing back doesn't restore them", async () => {
+    const { c, loan } = await setUp();
+    const none = { loanRate: null, loanPayment: null, loanCurrentPayment: null };
+    await c.patch(`/api/accounts/${loan.id}`, terms);
+    expect((await c.patch(`/api/accounts/${loan.id}`, { type: "loan" })).json).toMatchObject(terms);
+    expect((await c.patch(`/api/accounts/${loan.id}`, { type: "checking", loanRate: 1 })).status).toBe(400);
+    expect((await c.patch(`/api/accounts/${loan.id}`, { type: "checking" })).json).toMatchObject(none);
+    expect((await c.patch(`/api/accounts/${loan.id}`, { type: "loan" })).json).toMatchObject(none);
+  });
+
   test("another member can't read or change a private loan's terms", async () => {
     const { app, c, account } = await setUp();
     const mine = await account({ name: "Student loan", type: "loan", private: true });

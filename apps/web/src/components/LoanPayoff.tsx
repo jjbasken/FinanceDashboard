@@ -11,7 +11,9 @@ import {
   projectPayoff,
   rateToInput,
   type Account,
+  type NoPayoff,
   type Payoff,
+  type PaymentEstimate,
   type Transaction,
 } from "@fd/shared";
 import { useState } from "react";
@@ -76,13 +78,22 @@ function LoanTermsDialog(props: { account: Account; onClose: () => void }) {
   );
 }
 
-const payoffMonth = (p: Payoff | null, month: string) =>
-  p === null ? "Never" : p.months === 0 ? "Now" : formatMonth(addMonths(month, p.months));
+type Projection = Payoff | NoPayoff;
+
+const paysOff = (p: Projection): p is Payoff => typeof p !== "string";
+
+const payoffMonth = (p: Projection, month: string) => {
+  if (p === "never") return "Never";
+  if (p === "too-long") return "Over 100 years";
+  return p.months === 0 ? "Now" : formatMonth(addMonths(month, p.months));
+};
 
 /** What the what-if saves against another payment, in words. */
-export function describeSavings(base: Payoff | null, whatIf: Payoff | null): { time: string; interest: string } {
-  if (!whatIf) return { time: "Never pays off", interest: "The payment is too low" };
-  if (!base) return { time: "Pays off", interest: "The other payment never would" };
+export function describeSavings(base: Projection, whatIf: Projection): { time: string; interest: string } {
+  if (whatIf === "never") return { time: "Never pays off", interest: "The payment is too low" };
+  if (whatIf === "too-long") return { time: "Takes over 100 years", interest: "The payment barely covers the interest" };
+  if (base === "never") return { time: "Pays off", interest: "The other payment never would" };
+  if (base === "too-long") return { time: "Pays off sooner", interest: "The other payment takes over 100 years" };
   const months = base.months - whatIf.months;
   const interest = base.interest - whatIf.interest;
   return {
@@ -94,7 +105,7 @@ export function describeSavings(base: Payoff | null, whatIf: Payoff | null): { t
   };
 }
 
-function Savings(props: { label: string; base: Payoff | null; whatIf: Payoff | null }) {
+function Savings(props: { label: string; base: Projection; whatIf: Projection }) {
   const { time, interest } = describeSavings(props.base, props.whatIf);
   return (
     <div className="stat-tile">
@@ -105,12 +116,10 @@ function Savings(props: { label: string; base: Payoff | null; whatIf: Payoff | n
   );
 }
 
-function Calculator(props: { account: Account; rate: number; required: number; transactions: Transaction[] }) {
-  const { account, rate, required } = props;
-  const now = today();
-  const month = now.slice(0, 7);
+function Calculator(props: { account: Account; rate: number; required: number; estimate: PaymentEstimate | null }) {
+  const { account, rate, required, estimate } = props;
+  const month = today().slice(0, 7);
   const owed = -account.balanceToday;
-  const estimate = estimateLoanPayment(props.transactions, rate, now);
   const current = account.loanCurrentPayment ?? estimate?.payment ?? required;
 
   // Blank until changed, so the what-if starts from what's paid now.
@@ -122,7 +131,7 @@ function Calculator(props: { account: Account; rate: number; required: number; t
 
   const normal = projectPayoff({ owed, rate, payment: required });
   const paying = projectPayoff({ owed, rate, payment: current });
-  const whatIf = valid ? projectPayoff({ owed, rate, payment, extra }) : null;
+  const whatIf = valid ? projectPayoff({ owed, rate, payment, extra }) : "never";
   const columns = [
     { label: "Normal payoff", payment: required, extra: 0, payoff: normal },
     { label: "What you pay now", payment: current, extra: 0, payoff: paying },
@@ -135,12 +144,6 @@ function Calculator(props: { account: Account; rate: number; required: number; t
 
   return (
     <>
-      {estimate?.interestMissing && (
-        <p className="notice">
-          Recent payments went entirely to this loan with no interest recorded, so its balance here may be lower than
-          what you owe. Check {formatCents(owed)} against your latest statement.
-        </p>
-      )}
       <section className="card wide">
         <h2>What if you paid…</h2>
         <div className="payoff-inputs">
@@ -235,7 +238,7 @@ function Calculator(props: { account: Account; rate: number; required: number; t
               <th scope="row">Time left</th>
               {columns.map((c) => (
                 <td key={c.label} className="amount">
-                  {c.payoff ? formatMonthCount(c.payoff.months) : "–"}
+                  {paysOff(c.payoff) ? formatMonthCount(c.payoff.months) : "–"}
                 </td>
               ))}
             </tr>
@@ -243,15 +246,23 @@ function Calculator(props: { account: Account; rate: number; required: number; t
               <th scope="row">Interest still to pay</th>
               {columns.map((c) => (
                 <td key={c.label} className="amount">
-                  <strong>{c.payoff ? formatCents(c.payoff.interest) : "–"}</strong>
+                  <strong>{paysOff(c.payoff) ? formatCents(c.payoff.interest) : "–"}</strong>
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <th scope="row">Final payment</th>
+              {columns.map((c) => (
+                <td key={c.label} className="amount">
+                  {paysOff(c.payoff) && c.payoff.finalPayment ? formatCents(c.payoff.finalPayment) : "–"}
                 </td>
               ))}
             </tr>
           </tbody>
         </table>
-        {columns.some((c) => !c.payoff) && (
+        {columns.some((c) => c.payoff === "never") && (
           <p className="muted small">
-            “Never” means the payment is too low to pay the loan off. Interest is about {formatCents(interestNow)} this
+            “Never” means the payment doesn’t cover the interest. Interest is about {formatCents(interestNow)} this
             month.
           </p>
         )}
@@ -264,9 +275,9 @@ function Calculator(props: { account: Account; rate: number; required: number; t
         </p>
         <PayoffChart
           month={month}
-          normal={normal}
-          current={paying}
-          whatIf={whatIf}
+          normal={paysOff(normal) ? normal : null}
+          current={paysOff(paying) ? paying : null}
+          whatIf={valid && paysOff(whatIf) ? whatIf : null}
         />
         <p className="muted small">
           Starts from today’s balance and assumes a fixed rate with interest added monthly. Your lender’s figures may
@@ -283,6 +294,8 @@ export function LoanPayoff(props: { account: Account; transactions: Transaction[
   const [editing, setEditing] = useState(false);
   const owed = -account.balanceToday;
   const ready = account.loanRate !== null && account.loanPayment !== null;
+  const estimate = ready ? estimateLoanPayment(props.transactions, account.loanRate!, today()) : null;
+  const interestMissing = !!estimate?.interestMissing;
 
   return (
     <div className="page-body payoff">
@@ -305,10 +318,18 @@ export function LoanPayoff(props: { account: Account; transactions: Transaction[
           </p>
         )}
       </section>
+      {interestMissing && (
+        <p className="notice">
+          Recent payments went entirely to this loan with no interest recorded, so its balance here may be lower than
+          what you owe. Check {formatCents(Math.max(0, owed))} against your latest statement.
+        </p>
+      )}
       {ready && owed <= 0 && (
         <section className="card wide">
           <p>
-            Nothing is owed on this loan.
+            {interestMissing
+              ? "The register shows this loan as paid off, but you may still owe interest that isn’t recorded here."
+              : "Nothing is owed on this loan."}
             {owed < 0 && " Its balance is above zero; money you owe should show as a negative balance."}
           </p>
         </section>
@@ -318,7 +339,7 @@ export function LoanPayoff(props: { account: Account; transactions: Transaction[
           account={account}
           rate={account.loanRate!}
           required={account.loanPayment!}
-          transactions={props.transactions}
+          estimate={estimate}
         />
       )}
       {editing && <LoanTermsDialog account={account} onClose={() => setEditing(false)} />}

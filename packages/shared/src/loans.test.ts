@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { estimateLoanPayment, formatMonthCount, monthlyInterest, parseRate, projectPayoff, rateToInput } from "./loans";
+import { estimateLoanPayment, formatMonthCount, monthlyInterest, parseRate, projectPayoff, rateToInput, type Payoff } from "./loans";
 
 describe("rates", () => {
   test("parse percentages exactly, and refuse anything else", () => {
@@ -13,10 +13,17 @@ describe("rates", () => {
   });
 });
 
+/** A projection that must pay off. */
+function payoff(loan: Parameters<typeof projectPayoff>[0]): Payoff {
+  const p = projectPayoff(loan);
+  if (typeof p === "string") throw new Error(`Expected a payoff, got "${p}"`);
+  return p;
+}
+
 describe("projectPayoff", () => {
   test("a standard 30-year mortgage pays off on schedule", () => {
     // $300,000 at 6% for 30 years: the textbook payment is $1,798.65, with $347,514.57 interest.
-    const p = projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 179_865 })!;
+    const p = payoff({ owed: 30_000_000, rate: 60_000, payment: 179_865 });
     expect(p.months).toBe(360);
     expect(Math.abs(p.interest - 34_751_457)).toBeLessThan(1000);
     expect(p.balances[1]).toBe(30_000_000 + 150_000 - 179_865);
@@ -30,27 +37,27 @@ describe("projectPayoff", () => {
       [2_000_000, 120_000, 20_572, 360],
       [500_000, 0, 2_083, 240],
     ] as const) {
-      expect(projectPayoff({ owed, rate, payment })!.months).toBe(months);
+      expect(payoff({ owed, rate, payment }).months).toBe(months);
     }
   });
 
   test("a small loan, worked by hand", () => {
     // $1,000 at 12%: interest 10.00, 5.10, 0.15 -> the third payment is the remainder.
-    const p = projectPayoff({ owed: 100_000, rate: 120_000, payment: 50_000 })!;
+    const p = payoff({ owed: 100_000, rate: 120_000, payment: 50_000 });
     expect(p.balances).toEqual([100_000, 51_000, 1_510, 0]);
     expect(p).toMatchObject({ months: 3, interest: 1_000 + 510 + 15 });
   });
 
   test("a standard loan that's partly paid down finishes on time too", () => {
-    expect(projectPayoff({ owed: 16_027_385, rate: 58_750, payment: 124_400 })!.months).toBe(204);
-    expect(projectPayoff({ owed: 295_446, rate: 90_000, payment: 34_068 })!.months).toBe(9);
+    expect(payoff({ owed: 16_027_385, rate: 58_750, payment: 124_400 }).months).toBe(204);
+    expect(payoff({ owed: 295_446, rate: 90_000, payment: 34_068 }).months).toBe(9);
   });
 
   test("paying more each month, or once, saves time and interest", () => {
     const loan = { owed: 30_000_000, rate: 60_000 };
-    const base = projectPayoff({ ...loan, payment: 179_865 })!;
-    const more = projectPayoff({ ...loan, payment: 209_865 })!;
-    const once = projectPayoff({ ...loan, payment: 179_865, extra: 1_000_000 })!;
+    const base = payoff({ ...loan, payment: 179_865 });
+    const more = payoff({ ...loan, payment: 209_865 });
+    const once = payoff({ ...loan, payment: 179_865, extra: 1_000_000 });
     for (const p of [more, once]) {
       expect(p.months).toBeLessThan(base.months);
       expect(p.interest).toBeLessThan(base.interest);
@@ -64,15 +71,26 @@ describe("projectPayoff", () => {
 
   test("a payment that doesn't cover the interest never pays off", () => {
     expect(monthlyInterest(30_000_000, 60_000)).toBe(150_000);
-    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 150_000 })).toBeNull();
-    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 0 })).toBeNull();
-    // Over 100 years counts as never.
-    expect(projectPayoff({ owed: 1_201, rate: 0, payment: 1 })).toBeNull();
-    expect(projectPayoff({ owed: 1_200, rate: 0, payment: 1 })!.months).toBe(1200);
+    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 150_000 })).toBe("never");
+    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 0 })).toBe("never");
+  });
+
+  test("a payment that covers the interest but takes over 100 years isn't never", () => {
+    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 150_100 })).toBe("too-long");
+    expect(projectPayoff({ owed: 1_201, rate: 0, payment: 1 })).toBe("too-long");
+    expect(payoff({ owed: 1_200, rate: 0, payment: 1 }).months).toBe(1200);
+  });
+
+  test("the final payment is what's really left, including a small leftover folded into it", () => {
+    expect(payoff({ owed: 101_000, rate: 0, payment: 100_000 })).toMatchObject({ months: 1, finalPayment: 101_000 });
+    expect(payoff({ owed: 110_000, rate: 0, payment: 100_000 })).toMatchObject({ months: 2, finalPayment: 10_000 });
+    // Everything paid adds up to what was owed plus interest.
+    const p = payoff({ owed: 30_000_000, rate: 60_000, payment: 179_865 });
+    expect((p.months - 1) * 179_865 + p.finalPayment).toBe(30_000_000 + p.interest);
   });
 
   test("nothing owed, or an extra payment that covers it all, is paid off now", () => {
-    const done = { months: 0, interest: 0, balances: [0] };
+    const done = { months: 0, interest: 0, finalPayment: 0, balances: [0] };
     expect(projectPayoff({ owed: 0, rate: 60_000, payment: 100 })).toEqual(done);
     expect(projectPayoff({ owed: 5_000, rate: 60_000, payment: 100, extra: 9_000 })).toEqual(done);
   });
