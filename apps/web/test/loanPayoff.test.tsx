@@ -41,7 +41,19 @@ test("compares the required payment with what's paid now; the what-if starts fro
 test("a required payment below the interest shows as never paying off", () => {
   const html = render(loan({ loanRate: 500_000, loanPayment: 4_000 }));
   expect(html).toContain("Never");
-  expect(html).toContain("doesn’t cover the interest");
+  expect(html).toContain("doesn’t exceed the monthly interest");
+});
+
+test("a payment equal to monthly interest never reduces principal", () => {
+  const html = render(loan({ balanceToday: -30_000_000, loanRate: 60_000, loanPayment: 150_000, loanCurrentPayment: 150_000 }));
+  expect(html).toContain("Never pays off");
+  expect(html).toContain("doesn’t exceed the monthly interest");
+});
+
+test("a long zero-interest loan explains the projection limit", () => {
+  const html = render(loan({ balanceToday: -15_000_000, loanRate: 0, loanPayment: 10_000, loanCurrentPayment: 10_000 }));
+  expect(html).toContain("Takes over 100 years");
+  expect(html).toContain("Interest savings aren’t calculated beyond 100 years");
 });
 
 test("a paid-off loan has nothing to calculate", () => {

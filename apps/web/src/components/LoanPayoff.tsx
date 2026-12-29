@@ -91,7 +91,7 @@ const payoffMonth = (p: Projection, month: string) => {
 /** What the what-if saves against another payment, in words. */
 export function describeSavings(base: Projection, whatIf: Projection): { time: string; interest: string } {
   if (whatIf === "never") return { time: "Never pays off", interest: "The payment is too low" };
-  if (whatIf === "too-long") return { time: "Takes over 100 years", interest: "The payment barely covers the interest" };
+  if (whatIf === "too-long") return { time: "Takes over 100 years", interest: "Interest savings aren’t calculated beyond 100 years" };
   if (base === "never") return { time: "Pays off", interest: "The other payment never would" };
   if (base === "too-long") return { time: "Pays off sooner", interest: "The other payment takes over 100 years" };
   const months = base.months - whatIf.months;
@@ -262,7 +262,7 @@ function Calculator(props: { account: Account; rate: number; required: number; e
         </table>
         {columns.some((c) => c.payoff === "never") && (
           <p className="muted small">
-            “Never” means the payment doesn’t cover the interest. Interest is about {formatCents(interestNow)} this
+            “Never” means the payment doesn’t exceed the monthly interest. Interest is about {formatCents(interestNow)} this
             month.
           </p>
         )}
