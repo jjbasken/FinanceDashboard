@@ -4,6 +4,7 @@ import {
   formatCents,
   LOG_LEVELS,
   LOG_SOURCES,
+  rateToInput,
   type AuditAction,
   type AuditDetails,
   type AuditEntity,
@@ -17,10 +18,11 @@ import { Fragment, useState } from "react";
 import { useAuthStatus } from "../auth";
 import { formatTimestamp as when, today, useAppLogs, useAuditLog, useAuditSummary, useMembers } from "../ledger";
 
-/** A stored value, readably: money as money, nothing as a dash. */
-function formatValue(key: string, value: unknown): string {
+/** A stored value, readably: money as money, a rate as a percentage, nothing as a dash. */
+export function formatValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "number" && /amount|balance/i.test(key)) return formatCents(value);
+  if (typeof value === "number" && /amount|balance|payment$/i.test(key)) return formatCents(value);
+  if (typeof value === "number" && key === "loanRate") return `${rateToInput(value)}%`;
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);

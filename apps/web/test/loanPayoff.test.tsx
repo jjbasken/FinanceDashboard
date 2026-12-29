@@ -3,6 +3,7 @@ import type { Account, Transaction } from "@fd/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describeSavings, LoanPayoff } from "../src/components/LoanPayoff";
+import { formatValue } from "../src/pages/AdminPage";
 
 const loan = (patch: Partial<Account>) =>
   ({
@@ -53,4 +54,10 @@ test("describeSavings covers sooner, later and never", () => {
   expect(describeSavings(p(12, 4_000), p(14, 5_000))).toEqual({ time: "2 months later", interest: "$10.00 more interest" });
   expect(describeSavings(null, p(12, 0)).time).toBe("Pays off");
   expect(describeSavings(p(12, 0), null).time).toBe("Never pays off");
+});
+
+test("the activity log shows loan details readably", () => {
+  expect(formatValue("loanRate", 61_250)).toBe("6.125%");
+  expect(formatValue("loanPayment", 182_283)).toBe("$1,822.83");
+  expect(formatValue("loanCurrentPayment", null)).toBe("—");
 });

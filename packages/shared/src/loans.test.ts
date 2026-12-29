@@ -23,6 +23,10 @@ describe("projectPayoff", () => {
     expect(p.balances.at(-1)).toBe(0);
   });
 
+  test("rounding the payment to a cent never adds a month", () => {
+    expect(projectPayoff({ owed: 10_000_000, rate: 88_750, payment: 79_564 })!.months).toBe(360);
+  });
+
   test("a small loan, worked by hand", () => {
     // $1,000 at 12%: interest 10.00, 5.10, 0.15 -> the third payment is the remainder.
     const p = projectPayoff({ owed: 100_000, rate: 120_000, payment: 50_000 })!;
@@ -97,6 +101,34 @@ describe("estimateLoanPayment", () => {
     const charged = [...payments, row("2026-11-02", -48_000, -9_648_000)];
     expect(estimateLoanPayment(charged, 60_000, today)!.interestMissing).toBe(false);
     expect(estimateLoanPayment(payments, 0, today)!.interestMissing).toBe(false);
+  });
+
+  test("interest charged in the loan account isn't added again to split payments", () => {
+    const rows = ["09", "10", "11"].flatMap((m, i) => [
+      row(`2026-${m}-01`, -100_000, -20_100_000 + i * 100_000),
+      row(`2026-${m}-05`, 200_000, -19_900_000 + i * 100_000, true),
+    ]);
+    expect(estimateLoanPayment(rows, 60_000, today)).toEqual({ payment: 200_000, interestMissing: false });
+  });
+
+  test("an account opened the same month as a split payment isn't mistaken for an interest charge", () => {
+    const rows = [row("2026-11-01", -20_000_000, -20_000_000), row("2026-11-05", 100_000, -19_900_000, true)];
+    expect(estimateLoanPayment(rows, 60_000, today)!.payment).toBe(200_000);
+  });
+
+  test("extra principal sent on top of split payments isn't flagged, in either row order", () => {
+    const rows = [
+      row("2026-11-01", 100_000, -19_900_000, true),
+      row("2026-11-15", 10_000_000, -9_900_000),
+    ];
+    const expected = { payment: 10_200_000, interestMissing: false };
+    expect(estimateLoanPayment(rows, 60_000, today)).toEqual(expected);
+    expect(estimateLoanPayment([...rows].reverse(), 60_000, today)).toEqual(expected);
+  });
+
+  test("with two months, a one-off extra in one of them is left out", () => {
+    const rows = [row("2026-10-01", 200_000, -9_000_000), row("2026-11-01", 1_200_000, -7_800_000)];
+    expect(estimateLoanPayment(rows, 0, today)!.payment).toBe(200_000);
   });
 
   test("one-off extras don't skew it, and several payments in a month add up", () => {

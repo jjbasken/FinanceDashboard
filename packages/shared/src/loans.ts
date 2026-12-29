@@ -8,7 +8,7 @@ export const RATE_SCALE = 1_000_000;
 export const MAX_PAYOFF_MONTHS = 1200;
 
 /** A balance under this share of the payment is collected with the final payment. */
-const FINAL_LEFTOVER = 0.01;
+const FINAL_LEFTOVER = 0.02;
 
 /** Parse a yearly rate typed as a percentage ("6.125", "6.125%") into millionths, or null. */
 export function parseRate(input: string): number | null {
@@ -79,7 +79,7 @@ export interface PaymentEstimate {
  * The usual monthly payment, worked out from the loan's register: the median of the last three
  * months with a payment, looking back six months and leaving out the unfinished current month
  * (unless it's the only one). A payment recorded as a split only moves its principal to the loan,
- * so that month's interest is added back; taxes and insurance in the split are never counted.
+ * so that month's interest is added back unless it's charged in the loan account; taxes and insurance in the split are never counted.
  */
 export function estimateLoanPayment(rows: LoanRow[], rate: number, today: string): PaymentEstimate | null {
   const current = monthOf(today);
@@ -95,20 +95,25 @@ export function estimateLoanPayment(rows: LoanRow[], rate: number, today: string
   months = months.slice(-3);
   if (months.length === 0) return null;
 
+  // Some people enter the lender's interest in the loan account itself, as money owed. The row that
+  // opens the account (nothing owed before it) isn't a charge.
+  const chargesRecorded = recent.some(
+    (r) => r.amount < 0 && r.runningBalance !== r.amount && monthOf(r.date) >= months[0]!,
+  );
   const totals = months
     .map((m) => {
       const payments = byMonth.get(m)!;
       const paid = payments.reduce((sum, r) => sum + r.amount, 0);
-      if (!payments.some((r) => r.fromSplit)) return paid;
-      // Rows come in register order, so the first one shows what was owed before paying.
-      const owedBefore = Math.max(0, payments[0]!.amount - payments[0]!.runningBalance);
+      if (chargesRecorded || !payments.some((r) => r.fromSplit)) return paid;
+      // What was owed before the month's first payment, whichever order the rows are in.
+      const owedBefore = Math.max(0, ...payments.map((r) => r.amount - r.runningBalance));
       return paid + monthlyInterest(owedBefore, rate);
     })
     .sort((a, b) => a - b);
-  const mid = totals.length >> 1;
-  const payment = totals.length % 2 ? totals[mid]! : Math.round((totals[mid - 1]! + totals[mid]!) / 2);
+  // With two months, the lower one: the other may include a one-off extra.
+  const payment = totals[(totals.length - 1) >> 1]!;
 
-  const wholePayments = months.some((m) => byMonth.get(m)!.some((r) => !r.fromSplit));
-  const chargesRecorded = recent.some((r) => r.amount < 0 && monthOf(r.date) >= months[0]!);
+  // A whole payment on top of a month's split is extra principal, which is fine as it is.
+  const wholePayments = months.some((m) => !byMonth.get(m)!.some((r) => r.fromSplit));
   return { payment, interestMissing: rate > 0 && wholePayments && !chargesRecorded };
 }
