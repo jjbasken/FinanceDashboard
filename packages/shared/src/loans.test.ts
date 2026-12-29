@@ -24,7 +24,14 @@ describe("projectPayoff", () => {
   });
 
   test("rounding the payment to a cent never adds a month", () => {
-    expect(projectPayoff({ owed: 10_000_000, rate: 88_750, payment: 79_564 })!.months).toBe(360);
+    for (const [owed, rate, payment, months] of [
+      [10_000_000, 88_750, 79_564, 360],
+      [1_000_000, 88_750, 7_956, 360],
+      [2_000_000, 120_000, 20_572, 360],
+      [500_000, 0, 2_083, 240],
+    ] as const) {
+      expect(projectPayoff({ owed, rate, payment })!.months).toBe(months);
+    }
   });
 
   test("a small loan, worked by hand", () => {
@@ -114,6 +121,28 @@ describe("estimateLoanPayment", () => {
   test("an account opened the same month as a split payment isn't mistaken for an interest charge", () => {
     const rows = [row("2026-11-01", -20_000_000, -20_000_000), row("2026-11-05", 100_000, -19_900_000, true)];
     expect(estimateLoanPayment(rows, 60_000, today)!.payment).toBe(200_000);
+  });
+
+  test("fees, corrections and late opening balances aren't mistaken for interest", () => {
+    const splits = ["09", "10", "11"].map((m, i) => row(`2026-${m}-05`, 100_000, -19_900_000 + i * 100_000, true));
+    const usual = estimateLoanPayment(splits, 60_000, today)!.payment;
+    expect(usual).toBe(199_500);
+    for (const other of [
+      row("2026-10-10", -2_500, -19_802_500),
+      row("2026-12-10", -1, -19_700_001),
+      row("2026-09-20", -20_000_000, -19_900_000),
+    ]) {
+      expect(estimateLoanPayment([...splits, other], 60_000, today)!.payment).toBe(usual);
+    }
+  });
+
+  test("an extra alone in its month isn't flagged when other payments are split", () => {
+    const rows = [
+      row("2026-10-01", 100_000, -19_900_000, true),
+      row("2026-10-31", 100_500, -19_799_500, true),
+      row("2026-11-15", 50_000, -19_749_500),
+    ];
+    expect(estimateLoanPayment(rows, 60_000, today)!.interestMissing).toBe(false);
   });
 
   test("extra principal sent on top of split payments isn't flagged, in either row order", () => {
