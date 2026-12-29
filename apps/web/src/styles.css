@@ -1365,11 +1365,34 @@ select {
 .small {
   font-size: 12px;
 }
-.investments .card.wide {
+.investments .card.wide,
+.payoff .card.wide {
   max-width: none;
 }
-.investments .notice {
+.investments .notice,
+.payoff .notice {
   margin: 0;
+}
+.payoff-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.payoff input[type="range"] {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
+.payoff .data-table tbody th {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: inherit;
+}
+.payoff-legend {
+  flex-wrap: wrap;
 }
 .card-head {
   display: flex;
@@ -2606,3 +2629,9 @@ fieldset .checkbox { margin: 6px 0; }
 @media (prefers-reduced-motion: reduce) { .receipt-scan-spinner { animation: none; } }
 /* Scanning needs a camera, so hide it on mouse-only devices, where capture just opens a file picker. */
 @media not (any-pointer: coarse) { .receipt-scan { display: none; } }
+/* All three payoffs fit side by side on a phone. */
+@media (max-width: 600px) {
+  .payoff .data-table { display: table; font-size: 12px; }
+  .payoff .data-table th, .payoff .data-table td { padding: 7px 3px; white-space: normal; }
+  .payoff .data-table thead th { font-size: 11px; text-transform: none; letter-spacing: normal; }
+}

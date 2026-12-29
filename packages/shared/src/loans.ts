@@ -1,0 +1,114 @@
+import { addMonths, monthOf } from "./budget";
+import type { Transaction } from "./ledger";
+
+/** Loan rates are stored as integer millionths, so 6.125% is 61250. */
+export const RATE_SCALE = 1_000_000;
+
+/** Longest payoff worth showing. Anything slower counts as never paying off. */
+export const MAX_PAYOFF_MONTHS = 1200;
+
+/** A balance under this share of the payment is collected with the final payment. */
+const FINAL_LEFTOVER = 0.01;
+
+/** Parse a yearly rate typed as a percentage ("6.125", "6.125%") into millionths, or null. */
+export function parseRate(input: string): number | null {
+  const m = /^(\d{1,3})?(?:\.(\d{0,4}))?$/.exec(input.trim().replace(/\s*%$/, ""));
+  if (!m || (!m[1] && !m[2])) return null;
+  const rate = Number(m[1] ?? 0) * 10_000 + Number((m[2] ?? "").padEnd(4, "0"));
+  return rate <= RATE_SCALE ? rate : null;
+}
+
+/** A stored rate as an editable percentage, e.g. 61250 -> "6.125". */
+export const rateToInput = (rate: number) => String(rate / 10_000);
+
+/** One month's interest on a balance, rounded to the cent. */
+export const monthlyInterest = (balance: number, rate: number) => Math.round((balance * rate) / (12 * RATE_SCALE));
+
+export interface Payoff {
+  /** Monthly payments until the loan is paid off; 0 when there's nothing left to pay monthly. */
+  months: number;
+  /** Interest paid from today until payoff, in cents. */
+  interest: number;
+  /** What's owed today (after any extra payment), then after each monthly payment, in cents. */
+  balances: number[];
+}
+
+/**
+ * Pay a fixed-rate loan down from what's owed today. An extra payment comes off the balance right
+ * away; after that, each month adds interest and then takes the payment. Null when the payment
+ * never pays the loan off (or takes more than MAX_PAYOFF_MONTHS).
+ */
+export function projectPayoff(loan: { owed: number; rate: number; payment: number; extra?: number }): Payoff | null {
+  let balance = Math.max(0, loan.owed - Math.max(0, loan.extra ?? 0));
+  const balances = [balance];
+  let interest = 0;
+  while (balance > 0) {
+    const charge = monthlyInterest(balance, loan.rate);
+    if (loan.payment <= charge || balances.length > MAX_PAYOFF_MONTHS) return null;
+    interest += charge;
+    balance = Math.max(0, balance + charge - loan.payment);
+    // Rounding the payment to a cent leaves a few dollars after the last scheduled month. Lenders
+    // collect that with the final payment, so it doesn't add a month here either.
+    if (balance < loan.payment * FINAL_LEFTOVER) balance = 0;
+    balances.push(balance);
+  }
+  return { months: balances.length - 1, interest, balances };
+}
+
+/** "4 years 2 months", "1 month", "0 months". */
+export function formatMonthCount(months: number): string {
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  return [years && part(years, "year"), (rest || !years) && part(rest, "month")].filter(Boolean).join(" ");
+}
+
+type LoanRow = Pick<Transaction, "date" | "amount" | "fromSplit" | "runningBalance">;
+
+export interface PaymentEstimate {
+  /** The usual monthly principal and interest, in cents. */
+  payment: number;
+  /**
+   * Whole payments were recorded against the loan with no interest anywhere, so its balance is
+   * probably lower than what the lender says is owed.
+   */
+  interestMissing: boolean;
+}
+
+/**
+ * The usual monthly payment, worked out from the loan's register: the median of the last three
+ * months with a payment, looking back six months and leaving out the unfinished current month
+ * (unless it's the only one). A payment recorded as a split only moves its principal to the loan,
+ * so that month's interest is added back; taxes and insurance in the split are never counted.
+ */
+export function estimateLoanPayment(rows: LoanRow[], rate: number, today: string): PaymentEstimate | null {
+  const current = monthOf(today);
+  const oldest = addMonths(current, -6);
+  const recent = rows.filter((r) => r.date <= today && monthOf(r.date) >= oldest);
+  const byMonth = new Map<string, LoanRow[]>();
+  for (const r of recent.filter((x) => x.amount > 0)) {
+    const month = monthOf(r.date);
+    byMonth.set(month, [...(byMonth.get(month) ?? []), r]);
+  }
+  let months = [...byMonth.keys()].sort();
+  if (months.length > 1) months = months.filter((m) => m !== current);
+  months = months.slice(-3);
+  if (months.length === 0) return null;
+
+  const totals = months
+    .map((m) => {
+      const payments = byMonth.get(m)!;
+      const paid = payments.reduce((sum, r) => sum + r.amount, 0);
+      if (!payments.some((r) => r.fromSplit)) return paid;
+      // Rows come in register order, so the first one shows what was owed before paying.
+      const owedBefore = Math.max(0, payments[0]!.amount - payments[0]!.runningBalance);
+      return paid + monthlyInterest(owedBefore, rate);
+    })
+    .sort((a, b) => a - b);
+  const mid = totals.length >> 1;
+  const payment = totals.length % 2 ? totals[mid]! : Math.round((totals[mid - 1]! + totals[mid]!) / 2);
+
+  const wholePayments = months.some((m) => byMonth.get(m)!.some((r) => !r.fromSplit));
+  const chargesRecorded = recent.some((r) => r.amount < 0 && monthOf(r.date) >= months[0]!);
+  return { payment, interestMissing: rate > 0 && wholePayments && !chargesRecorded };
+}

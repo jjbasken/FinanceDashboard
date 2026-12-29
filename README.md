@@ -103,6 +103,14 @@ For bills that repeat (rent, utilities, daycare, insurance), go to **Bills** and
 - **Bank imports** link a statement row to a bill payment with the same amount within 3 days instead of adding it twice, and mark it cleared. If a bill's amount varies, fix the amount in the register first so the import can match it.
 - Choosing a "Transfer: …" payee (a credit card payment, say) makes each payment a transfer between the two accounts.
 
+### Loan payoff
+
+Open a **Loan** account and click **Payoff** to see when it will be paid off and how much interest is left. Add the interest rate and the required monthly payment first (principal and interest only, without taxes, insurance or other escrow). Then move the slider, or type a monthly payment and a one-time extra payment, to compare three payoffs: the required payment, what you pay now, and the what-if. Nothing you try there is saved or changes your register.
+
+- **What you pay now** is worked out from recent payments, or enter it yourself in the loan details. For payments split into principal and interest, the month's interest is added back to the principal; anything else in the split is left out.
+- Everything starts from today's balance in the register, so keep that in line with your statement. If payments are recorded as whole transfers with no interest, the balance here will be too low, and the page says so.
+- It assumes a fixed rate with interest added once a month. Lenders that charge interest daily will differ slightly, and it doesn't suit adjustable rates or credit cards.
+
 ## Budgeting
 
 The budget is a plan for one month at a time. Each month stands on its own:

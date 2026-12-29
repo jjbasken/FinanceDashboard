@@ -51,6 +51,8 @@ export const createAccountInput = z.object({
 });
 export type CreateAccountInput = z.infer<typeof createAccountInput>;
 
+const loanPaymentSchema = centsSchema.min(1, "The payment must be more than zero");
+
 export const updateAccountInput = z
   .object({
     name: nameSchema,
@@ -64,6 +66,12 @@ export const updateAccountInput = z
     folderId: idSchema.nullable(),
     /** Make the account private to you, or share it with the family. */
     private: z.boolean(),
+    /** Loans only: the yearly interest rate in millionths (6.125% is 61250), or null to clear it. */
+    loanRate: z.number().int().min(0, "The rate can't be negative").max(1_000_000, "The rate is too high").nullable(),
+    /** Loans only: the required monthly principal and interest, in cents. */
+    loanPayment: loanPaymentSchema.nullable(),
+    /** Loans only: what's actually paid each month, in cents, or null to work it out from the register. */
+    loanCurrentPayment: loanPaymentSchema.nullable(),
   })
   .partial();
 export type UpdateAccountInput = z.infer<typeof updateAccountInput>;
@@ -99,6 +107,12 @@ export interface Account {
   clearedBalance: number;
   /** Market value of investments held in this account, in cents (on top of `balance`, which is cash). */
   holdingsValue: number;
+  /** Loans only: the yearly interest rate in millionths (6.125% is 61250), or null if not entered. */
+  loanRate: number | null;
+  /** Loans only: the required monthly principal and interest, in cents, or null if not entered. */
+  loanPayment: number | null;
+  /** Loans only: what's actually paid each month, in cents, or null to work it out from the register. */
+  loanCurrentPayment: number | null;
   /** The payee that represents a transfer into this account. */
   transferPayeeId: number;
 }

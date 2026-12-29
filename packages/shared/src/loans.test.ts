@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import { estimateLoanPayment, formatMonthCount, monthlyInterest, parseRate, projectPayoff, rateToInput } from "./loans";
+
+describe("rates", () => {
+  test("parse percentages exactly, and refuse anything else", () => {
+    expect(parseRate("6.125")).toBe(61250);
+    expect(parseRate(" 6.5 % ")).toBe(65000);
+    expect(parseRate("0")).toBe(0);
+    expect(parseRate(".5")).toBe(5000);
+    expect(parseRate("100")).toBe(1_000_000);
+    for (const bad of ["", ".", "%", "-1", "abc", "6.12345", "100.1", "6,5"]) expect(parseRate(bad)).toBeNull();
+    expect(rateToInput(61250)).toBe("6.125");
+  });
+});
+
+describe("projectPayoff", () => {
+  test("a standard 30-year mortgage pays off on schedule", () => {
+    // $300,000 at 6% for 30 years: the textbook payment is $1,798.65, with $347,514.57 interest.
+    const p = projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 179_865 })!;
+    expect(p.months).toBe(360);
+    expect(Math.abs(p.interest - 34_751_457)).toBeLessThan(1000);
+    expect(p.balances[1]).toBe(30_000_000 + 150_000 - 179_865);
+    expect(p.balances.at(-1)).toBe(0);
+  });
+
+  test("a small loan, worked by hand", () => {
+    // $1,000 at 12%: interest 10.00, 5.10, 0.15 -> the third payment is the remainder.
+    const p = projectPayoff({ owed: 100_000, rate: 120_000, payment: 50_000 })!;
+    expect(p.balances).toEqual([100_000, 51_000, 1_510, 0]);
+    expect(p).toMatchObject({ months: 3, interest: 1_000 + 510 + 15 });
+  });
+
+  test("paying more each month, or once, saves time and interest", () => {
+    const loan = { owed: 30_000_000, rate: 60_000 };
+    const base = projectPayoff({ ...loan, payment: 179_865 })!;
+    const more = projectPayoff({ ...loan, payment: 209_865 })!;
+    const once = projectPayoff({ ...loan, payment: 179_865, extra: 1_000_000 })!;
+    for (const p of [more, once]) {
+      expect(p.months).toBeLessThan(base.months);
+      expect(p.interest).toBeLessThan(base.interest);
+    }
+    expect(once.balances[0]).toBe(29_000_000);
+  });
+
+  test("no interest: the balance divided by the payment", () => {
+    expect(projectPayoff({ owed: 120_000, rate: 0, payment: 10_000 })).toMatchObject({ months: 12, interest: 0 });
+  });
+
+  test("a payment that doesn't cover the interest never pays off", () => {
+    expect(monthlyInterest(30_000_000, 60_000)).toBe(150_000);
+    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 150_000 })).toBeNull();
+    expect(projectPayoff({ owed: 30_000_000, rate: 60_000, payment: 0 })).toBeNull();
+    // Over 100 years counts as never.
+    expect(projectPayoff({ owed: 1_201, rate: 0, payment: 1 })).toBeNull();
+    expect(projectPayoff({ owed: 1_200, rate: 0, payment: 1 })!.months).toBe(1200);
+  });
+
+  test("nothing owed, or an extra payment that covers it all, is paid off now", () => {
+    const done = { months: 0, interest: 0, balances: [0] };
+    expect(projectPayoff({ owed: 0, rate: 60_000, payment: 100 })).toEqual(done);
+    expect(projectPayoff({ owed: 5_000, rate: 60_000, payment: 100, extra: 9_000 })).toEqual(done);
+  });
+});
+
+test("formatMonthCount", () => {
+  expect([0, 1, 12, 14, 25].map(formatMonthCount)).toEqual([
+    "0 months",
+    "1 month",
+    "1 year",
+    "1 year 2 months",
+    "2 years 1 month",
+  ]);
+});
+
+describe("estimateLoanPayment", () => {
+  const today = "2026-12-29";
+  const row = (date: string, amount: number, runningBalance: number, fromSplit = false) => ({
+    date,
+    amount,
+    runningBalance,
+    fromSplit,
+  });
+
+  test("split payments get the month's interest added back", () => {
+    // $1,000.00 principal on $200,000 at 6%: $1,000.00 interest, so a $2,000 payment.
+    const rows = [
+      row("2026-01-01", -20_000_000, -20_000_000),
+      row("2026-11-01", 100_000, -19_900_000, true),
+    ];
+    expect(estimateLoanPayment(rows, 60_000, today)).toEqual({ payment: 200_000, interestMissing: false });
+  });
+
+  test("whole payments are used as they are, and flagged when no interest is recorded", () => {
+    const payments = [row("2026-10-01", 200_000, -9_800_000), row("2026-11-01", 200_000, -9_600_000)];
+    expect(estimateLoanPayment(payments, 60_000, today)).toEqual({ payment: 200_000, interestMissing: true });
+    // The interest is its own entry in the loan account: the balance is right.
+    const charged = [...payments, row("2026-11-02", -48_000, -9_648_000)];
+    expect(estimateLoanPayment(charged, 60_000, today)!.interestMissing).toBe(false);
+    expect(estimateLoanPayment(payments, 0, today)!.interestMissing).toBe(false);
+  });
+
+  test("one-off extras don't skew it, and several payments in a month add up", () => {
+    const rows = [
+      row("2026-09-01", 100_000, -900_000),
+      row("2026-10-01", 100_000, -800_000),
+      row("2026-10-20", 500_000, -300_000),
+      row("2026-11-01", 50_000, -250_000),
+      row("2026-11-15", 50_000, -200_000),
+    ];
+    expect(estimateLoanPayment(rows, 0, today)!.payment).toBe(100_000);
+  });
+
+  test("the current month counts only when it's all there is; old and future payments don't", () => {
+    expect(estimateLoanPayment([row("2026-11-01", 100, -900), row("2026-12-01", 40, -860)], 0, today)!.payment).toBe(100);
+    expect(estimateLoanPayment([row("2026-12-01", 40, -860)], 0, today)!.payment).toBe(40);
+    expect(estimateLoanPayment([row("2026-01-01", 100, -900), row("2026-12-30", 100, -800)], 0, today)).toBeNull();
+    expect(estimateLoanPayment([], 0, today)).toBeNull();
+  });
+});
